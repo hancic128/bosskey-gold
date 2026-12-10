@@ -70,3 +70,15 @@
   - 删除仓库另需 `delete_repo` scope。
 - 验证手法：建一个私有临时库试推，比反复猜 scope 快。推完记得 `git remote remove`，
   不要把带 token 的 URL 留在 .git/config。
+
+## PyPI 发布（已完成 0.1.0）
+- 包名 `bosskey-gold`，入口命令 `bosskey-gold`（与 bosskey-stock 的 `bosskey` 并存不冲突）。
+- 发布走 Trusted Publishing，无 PyPI token：publish.yml 由 release published 触发，
+  environment 名固定为 `pypi`，必须与 PyPI 上登记的 pending publisher 逐字符一致
+  （stock 用的是 `release`，gold 有意改成 `pypi`）。
+- 首次发布前必须在 https://pypi.org/manage/account/publishing/ 登记：
+  project=bosskey-gold, owner=hancic128, repo=bosskey-gold,
+  workflow=publish.yml, environment=pypi。之后无需再登记。
+- PyPI 版本号永久不可复用；0.1.0 已占用，后续必须升版本。
+- README 改动（含徽章）只有重新发版才会反映到 PyPI 页面。
+- 本地打包验证链路：python -m build → twine check → 干净 venv 装 wheel → 跑 list。

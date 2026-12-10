@@ -1,5 +1,12 @@
 # bosskey-gold
 
+<p>
+  <img src="https://img.shields.io/badge/python-3.10%2B-blue" alt="Python">
+  <img src="https://img.shields.io/badge/license-MIT-green" alt="License">
+  <a href="https://pypi.org/project/bosskey-gold/"><img src="https://img.shields.io/pypi/v/bosskey-gold?label=pypi&color=orange" alt="PyPI"></a>
+  <img src="https://img.shields.io/pypi/dw/bosskey-gold?label=downloads%2Fweek&color=blue" alt="Downloads/Week">
+</p>
+
 终端黄金盯盘工具。按一下 `b` 键，金价变成 Docker 编译日志。
 
 ```
