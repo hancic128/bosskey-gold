@@ -4,7 +4,7 @@ from datetime import datetime
 
 from rich.console import Console
 
-from bosskey_gold import app
+from bosskey_gold import app, charts
 from bosskey_gold import symbols as sym
 from bosskey_gold.i18n import lang
 
@@ -466,16 +466,38 @@ def test_status_shows_daily_label():
     assert "Period: 30d" in out
 
 
-def test_daily_view_uses_only_30_days():
-    """日线档只用最近 30 个交易日，不把整段历史压进来。"""
-    daily = [{"c": float(100 + i)} for i in range(500)]
-    view = app._build_view(
-        _sample_quotes(), sym.enabled_symbols(), daily, 0, _tr("en"), False, "12:00:00", width=160
-    )
+def _trend_cells(view, width=160):
+    """取出视图里 SHFE Gold 那行的走势字符。"""
     console = Console(width=10000, no_color=True)
     with console.capture() as cap:
         console.print(view)
     lines = [ln for ln in cap.get().split("\n") if ln.strip()]
     row = next(ln for ln in lines if "SHFE Gold" in ln)
-    # 30 个点最多画 30 个字符，不该把整段 500 天压进来
-    assert len(row.split()[-1]) <= 30
+    cell = row.split()[-1]
+    # 走势全是方块字符；拿不到就说明这一列被裁掉或没数据，别让别的列冒充
+    assert cell and set(cell) <= set(charts._BLOCKS), f"取到的不是走势列: {cell!r}"
+    return cell
+
+
+def test_daily_trend_is_as_wide_as_minute_trend():
+    """30 日档和分钟档在表格里占同样宽度，不能显得更窄。"""
+    quotes, order = _sample_quotes(), sym.enabled_symbols()
+    bars = [{"c": float(100 + i)} for i in range(500)]
+    d = _trend_cells(app._build_view(quotes, order, bars, 0, _tr("en"), False, "0", width=160))
+    m = _trend_cells(app._build_view(quotes, order, bars, 5, _tr("en"), False, "0", width=160))
+    assert len(d) == len(m)
+
+
+def test_daily_trend_spans_full_width_not_just_30():
+    """30 个交易日要铺满走势列，而不是只画 30 个字符就停。"""
+    view = app._build_view(
+        _sample_quotes(),
+        sym.enabled_symbols(),
+        [{"c": float(100 + i)} for i in range(500)],
+        0,
+        _tr("en"),
+        False,
+        "0",
+        width=160,
+    )
+    assert len(_trend_cells(view)) > 30

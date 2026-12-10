@@ -20,16 +20,41 @@ def _normalize(values):
     return [(v - lo) / span for v in values]
 
 
+def _resample(norm, width):
+    """把归一化序列重采样到恰好 width 个点。
+
+    降采样取段内最大值——走势列只占几十个字符，尖峰被均值抹平后就什么都
+    看不出来了。升采样走线性插值，让日线档（30 个交易日）也能铺满和分钟档
+    一样宽；直接重复每个点会变成一格一格的阶梯块，看着像数据断档。
+    """
+    n = len(norm)
+    if n == width:
+        return norm
+    if n > width:
+        step = n / width
+        return [max(norm[int(i * step) : int((i + 1) * step)]) for i in range(width)]
+    if width == 1:
+        return [norm[0]]
+    out = []
+    for i in range(width):
+        pos = i * (n - 1) / (width - 1)
+        lo = int(pos)
+        hi = min(lo + 1, n - 1)
+        frac = pos - lo
+        out.append(norm[lo] * (1 - frac) + norm[hi] * frac)
+    return out
+
+
 def sparkline(values, width=24):
     """单行迷你走势（纯方块），用于表格行内的紧凑提示。
 
-    每列取该段**最大值**：走势列只占十来个字符，尖峰被均值抹平后就什么
-    都看不出来了。
+    不论喂进来多少点，结果都恰好 width 个字符——各周期在表格里占同样的
+    宽度，切换周期时走势列不会忽宽忽窄。
     """
-    if not values:
+    if not values or width <= 0:
         return ""
-    norm = _normalize(values)
-    if len(norm) > width:
-        step = len(norm) / width
-        norm = [max(norm[int(i * step) : int((i + 1) * step)]) for i in range(width)]
+    if len(values) < 2:
+        # 单点没有走势可画，铺满一行只会是假的水平线
+        return ""
+    norm = _resample(_normalize(values), width)
     return "".join(_BLOCKS[min(len(_BLOCKS) - 1, round(v * (len(_BLOCKS) - 1)))] for v in norm)
