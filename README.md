@@ -26,7 +26,7 @@ Step 5/17 : WORKDIR /app
 ## 安装
 
 ```bash
-git clone https://github.com/<your-name>/bosskey-gold
+git clone https://github.com/Angryshark128/bosskey-gold
 cd bosskey-gold
 pip install -e .
 ```
@@ -147,8 +147,8 @@ q quit · r refresh · t period · b boss mode · l language · h help
 
 ### 关于走势列
 
-表格最右的 `Trend 5m` 用 `▁▂▃▄▅▆▇█` 画主标的最近约一个交易日的走势，
-一列一个字符、8 级纵向细分。
+表格最右的 `Trend 5m` 用 `▁▂▃▄▅▆▇█` 画主标的最近的走势，一列一个字符、
+8 级纵向细分。
 
 早先做过一整块底部大图（价格柱 + 成交量柱 + 休市断点），三种画法都试过：
 
@@ -164,13 +164,18 @@ q quit · r refresh · t period · b boss mode · l language · h help
 
 #### 走势列标级别
 
-表格最右的 `Trend 5m` 是主标的最近约一个交易日的迷你走势，表头直接写明
-周期（切换周期键 `t` 时同步变化），避免看不出这是分钟级还是日级。
-窄屏（< 120 列）时该列最先被裁掉。
+表格最右的 `Trend 5m` 是主标的的迷你走势，表头直接写明周期（切换周期键
+`t` 时同步变化），避免看不出这是分钟级还是日级。窄屏（< 120 列）时该列
+最先被裁掉。
 
 按 `t` 可以在 5m / 15m / 30m / 60m 之间切换，再按一次是 **`Trend 30d`**：
-取最近 30 个交易日，用来看中期趋势。分钟档覆盖「最近一个交易日」，日线档
-就是 30 根日 K，两者量级差很多，所以表头必须标清楚。
+
+- **分钟档**取该周期「最近若干根 K 线」，数量由走势列宽决定，不是只看当天。
+  所以 `60m` 铺满一列时会跨越好几周——`60m` 说的是每根代表 60 分钟，不是
+  「只显示今天」。周期越长，回看窗口自然越长。
+- **日线档**固定最近 30 个交易日，严格对应 `30d` 标签，不随终端宽度漂移。
+
+两者量级差很多，所以表头必须标清楚。
 
 走势列宽度随终端自适应，宽屏下能铺到 80 列，采样密度同步跟上（每列约压
 3 根 K 线），避免「画得比数据密」导致锯齿。
@@ -194,6 +199,10 @@ q quit · r refresh · t period · b boss mode · l language · h help
 | 实时快照 | `hq.sinajs.cn/list=...`（需 Referer，GBK 解码） |
 | 分钟 K 线 | `InnerFuturesNewService.getFewMinLine` |
 | 日 K 线 | `InnerFuturesNewService.getDailyKLine` |
+| ETF K 线 | `CN_MarketDataService.getKLineData` |
+
+上金所现货（`SGE Au99.99`）没有可用的历史 K 线端点，实测多种新浪分时/日线
+接口都返回空，因此该标的走势列显示 `--`，只保留实时价格。
 
 腾讯 `qt.gtimg.cn` 可作为备用源预留。
 
