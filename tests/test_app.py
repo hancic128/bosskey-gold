@@ -277,7 +277,63 @@ def test_all_rows_have_same_line_count():
     assert len(rows) == 8
 
 
-# ── 状态栏 ───────────────────────────────────────────────
+# ── 图表末端拼接实时价 ───────────────────────────────────
+
+
+def _bars(n=30, base=800.0):
+    return [
+        {"d": f"2026-12-10 10:{i:02d}:00", "o": base, "h": base, "l": base, "c": base, "v": 1.0}
+        for i in range(n)
+    ]
+
+
+def test_chart_appends_live_price_as_last_point():
+    """新浪只给已收盘 K 线，实时价要拼在末端，否则曲线滞后一个周期。"""
+    from rich.console import Console
+
+    bars = _bars()
+    without = app._build_chart(bars, 5, _tr(), width=40)
+    with_live = app._build_chart(bars, 5, _tr(), width=40, live_price=900.0)
+
+    def _plain(view):
+        c = Console(width=60, no_color=True)
+        with c.capture() as cap:
+            c.print(view)
+        return cap.get()
+
+    assert _plain(without) != _plain(with_live)
+
+
+def test_chart_skips_duplicate_live_price():
+    """实时价与末根收盘相同时不追加，避免同一点重画导致形状抖动。"""
+    bars = _bars()
+    same = app._build_chart(bars, 5, _tr(), width=40, live_price=bars[-1]["c"])
+    none = app._build_chart(bars, 5, _tr(), width=40)
+    from rich.console import Console
+
+    def _plain(view):
+        c = Console(width=60, no_color=True)
+        with c.capture() as cap:
+            c.print(view)
+        return cap.get()
+
+    assert _plain(same) == _plain(none)
+
+
+def test_chart_live_price_changes_curve():
+    from rich.console import Console
+
+    bars = _bars()
+    low = app._build_chart(bars, 5, _tr(), width=40, live_price=700.0)
+    high = app._build_chart(bars, 5, _tr(), width=40, live_price=900.0)
+
+    def _plain(view):
+        c = Console(width=60, no_color=True)
+        with c.capture() as cap:
+            c.print(view)
+        return cap.get()
+
+    assert _plain(low) != _plain(high)
 
 
 def test_status_shows_offline():

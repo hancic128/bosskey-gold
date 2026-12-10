@@ -45,6 +45,9 @@ _T = {
         "价格：盲文曲线 · 成交量：实心柱",
     ),
     "chart_period": ("Period", "周期"),
+    # 休市断点标记（图表底部的断续提示）
+    "gap_marker": ("┆", "┆"),
+    "chart_gaps": ("{n} session gap(s)", "{n} 处休市断开"),
     # 状态栏
     "offline": ("[Offline]", "[离线]"),
     "after_hours": ("[Closed]", "[休市]"),

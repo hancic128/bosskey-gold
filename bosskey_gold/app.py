@@ -278,20 +278,34 @@ def _build_premium(quotes, tr, colorize=True):
 # ── 图表 ────────────────────────────────────────────────
 
 
-def _build_chart(bars, period, tr, width=60, max_bars=60):
+def _build_chart(bars, period, tr, width=60, max_bars=60, live_price=None):
     """图表区块：分时价格曲线 + 成交量柱。
 
     只画最近 max_bars 根：新浪每周期返回 1023 根，画全部会把当前走势压成
-    一条几乎水平的线，丢掉分时形态。
+    一条几乎水平的线，丢掉分时形态。休市间隔处断线并标注，避免把
+    隔夜停盘画成"价格横盘"。
+
+    新浪只返回**已收盘**的 K 线，正在形成的那根不在其中，曲线末端最多滞后
+    一个周期。给出 live_price 时把它作为末根接上，让曲线跟得上行情表。
     """
     if not bars:
         return Text("")
-    recent = bars[-max_bars:]
-    chart = charts.render_chart(recent, width=width)
+    recent = list(bars[-max_bars:])
+    if live_price is not None:
+        last = recent[-1] if recent else {}
+        # 与末根收盘价相同就不追加，避免同一点重画
+        if last.get("c") != live_price:
+            recent.append({"d": last.get("d"), "c": live_price, "v": 0.0})
+    # 缺口索引要相对 recent 计算（bar_gaps 返回的是传入列表内的索引）
+    breaks = {i for i, _ in data.bar_gaps(recent)}
+    chart = charts.render_chart(recent, width=width, breaks=breaks, gap_marker=tr("gap_marker"))
     head = Text()
     head.append(tr("chart_title", period=period), style="bold cyan")
     head.append("  ")
     head.append(tr("chart_legend"), style="bright_black")
+    if breaks:
+        head.append("  ")
+        head.append(tr("chart_gaps", n=len(breaks)), style="yellow")
     head.append("\n")
     return Group(head, chart)
 
@@ -373,11 +387,19 @@ def main_loop(cfg, lang_code=None):
     bars = []
 
     def _load_bars():
-        """拉取当前周期 K 线并缓存。"""
+        """拉取当前周期 K 线。
+
+        每次都重新请求：K 线是图表的唯一数据源，命中旧缓存会让曲线停在
+        启动那一刻——行情在跳，曲线不动。
+        """
         nonlocal bars
-        if kline_period not in kline_cache:
-            kline_cache[kline_period] = data.fetch_kline(main_symbol.sina, period=kline_period)
-        bars = kline_cache[kline_period] or []
+        fetched = data.fetch_kline(main_symbol.sina, period=kline_period)
+        if fetched is None:
+            # 请求失败时保留上一份数据，避免图表整段消失
+            bars = kline_cache.get(kline_period) or []
+            return
+        kline_cache[kline_period] = fetched
+        bars = fetched
 
     _load_bars()
 
@@ -514,7 +536,9 @@ def _build_view(
     parts = [_build_quote_table(quotes, order, tr, colorize, spark_data, width)]
     parts.append(_build_premium(quotes, tr, colorize))
     if chart_on and bars:
-        parts.append(_build_chart(bars, period, tr))
+        main_quote = quotes.get("nf_AU0") if quotes else None
+        live = main_quote.get("price") if main_quote else None
+        parts.append(_build_chart(bars, period, tr, live_price=live))
     parts.append(
         _build_status(
             quotes,

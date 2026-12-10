@@ -224,3 +224,55 @@ def test_number_helpers():
     assert data._i("") is None
     assert data._i("123.9") == 123
     assert data._i("abc") is None
+
+
+# ── 交易时段缺口检测 ──────────────────────────────────────
+
+
+def _bar(t, c=100.0):
+    return {"d": t, "c": c, "v": 1.0}
+
+
+def test_bar_gaps_detects_lunch_break():
+    """午休 125 分钟应被识别为缺口。"""
+    bars = [
+        _bar("2026-12-10 11:25:00"),
+        _bar("2026-12-10 11:30:00"),
+        _bar("2026-12-10 13:35:00"),
+        _bar("2026-12-10 13:40:00"),
+    ]
+    gaps = data.bar_gaps(bars)
+    assert gaps == [(1, 125.0)]
+
+
+def test_bar_gaps_contiguous_bars_have_no_gap():
+    bars = [_bar(f"2026-12-10 10:{m:02d}:00") for m in (0, 5, 10, 15)]
+    assert data.bar_gaps(bars) == []
+
+
+def test_bar_gaps_detects_overnight():
+    """夜盘收盘到日盘开市的 395 分钟缺口。"""
+    bars = [
+        _bar("2026-12-10 02:25:00"),
+        _bar("2026-12-10 02:30:00"),
+        _bar("2026-12-10 09:05:00"),
+    ]
+    gaps = data.bar_gaps(bars)
+    assert len(gaps) == 1
+    assert gaps[0][0] == 1
+    assert gaps[0][1] == 395.0
+
+
+def test_bar_gaps_short_pause_is_not_gap():
+    """10 分钟间隔（集合竞价）低于阈值，不算缺口。"""
+    bars = [_bar("2026-12-10 10:15:00"), _bar("2026-12-10 10:25:00")]
+    assert data.bar_gaps(bars) == []
+
+
+def test_bar_gaps_tolerates_bad_timestamps():
+    bars = [_bar("bogus"), _bar("2026-12-10 10:05:00"), _bar("")]
+    assert data.bar_gaps(bars) == []
+
+
+def test_bar_gaps_single_bar():
+    assert data.bar_gaps([_bar("2026-12-10 10:00:00")]) == []

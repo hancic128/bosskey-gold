@@ -321,3 +321,44 @@ def _i(v):
         return int(float(v)) if v and v.strip() else None
     except (ValueError, AttributeError):
         return None
+
+
+# ── 交易时段间隙 ──────────────────────────────────────────
+#
+# 上期所黄金的交易时段被切成几段，相邻 K 线之间会出现大间隔。这些间隔是
+# **交易制度造成的正常休市**，不是数据丢失，但图表必须能区分二者：
+# 把休市段连成直线会让人误读成"价格平稳横盘"。
+#
+# 日盘 09:00-10:15 / 10:30-11:30 / 13:30-15:00，夜盘 21:00-次日 02:30。
+
+# 超过该分钟数即视为跨越了交易时段边界
+GAP_THRESHOLD_MIN = 20
+
+
+def _parse_dt(s):
+    """解析新浪 K 线时间戳 'YYYY-MM-DD HH:MM:SS'。"""
+    from datetime import datetime
+
+    if not s:
+        return None
+    try:
+        return datetime.strptime(s, "%Y-%m-%d %H:%M:%S")
+    except (TypeError, ValueError):
+        return None
+
+
+def bar_gaps(bars):
+    """返回相邻 bar 之间的休市间隔。
+
+    返回 [(索引, 间隔分钟数), ...]，索引 i 表示 bars[i] 与 bars[i+1] 之间断开。
+    """
+    gaps = []
+    for i in range(len(bars) - 1):
+        t0 = _parse_dt(bars[i].get("d"))
+        t1 = _parse_dt(bars[i + 1].get("d"))
+        if t0 is None or t1 is None:
+            continue
+        minutes = (t1 - t0).total_seconds() / 60
+        if minutes > GAP_THRESHOLD_MIN:
+            gaps.append((i, minutes))
+    return gaps

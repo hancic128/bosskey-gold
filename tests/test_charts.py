@@ -97,3 +97,27 @@ def test_sparkline_downsampling():
     """点数多于宽度时降采样到宽度长度。"""
     out = charts.sparkline(list(range(100)), width=10)
     assert len(out) == 10
+
+
+# ── 休市断点 ──────────────────────────────────────────────
+
+
+def test_break_point_creates_discontinuity():
+    """断点处曲线不连线——否则会被误读成价格横盘。"""
+    values = [100.0] * 10 + [200.0] * 10
+    # 在第 9、10 根之间断开
+    with_break = charts.render_price_curve(values, width=40, height=5, breaks={9})
+    without = charts.render_price_curve(values, width=40, height=5)
+    assert with_break.plain != without.plain
+
+
+def test_gap_marker_row_appears():
+    bars = [{"c": 100.0, "v": 1.0} for _ in range(20)]
+    out = charts.render_chart(bars, width=40, breaks={9}, gap_marker="┆")
+    assert "┆" in out.plain
+
+
+def test_no_gap_marker_without_breaks():
+    bars = [{"c": 100.0 + i, "v": 1.0} for i in range(20)]
+    out = charts.render_chart(bars, width=40, gap_marker="┆")
+    assert "┆" not in out.plain

@@ -71,10 +71,12 @@ def _draw_line(canvas, canvas_w, canvas_h, p0, p1):
             canvas[y][x] = True
 
 
-def render_price_curve(values, width=48, height=5, style="cyan"):
+def render_price_curve(values, width=48, height=5, style="cyan", breaks=None):
     """盲文点阵价格曲线，返回 rich Text。
 
     width/height 以字符为单位，实际像素为 2*width × 4*height。
+    breaks 为断点索引集合：这些位置两侧不连线，用来表示休市间隔——
+    连起来会被误读成"价格横盘"。x 方向始终等距，保证走势形态可读。
     """
     if not values:
         return Text("")
@@ -82,7 +84,11 @@ def render_price_curve(values, width=48, height=5, style="cyan"):
     canvas = [[False] * canvas_w for _ in range(canvas_h)]
 
     pts = _price_points(values, canvas_w, canvas_h)
+
+    breaks = breaks or set()
     for i in range(len(pts) - 1):
+        if i in breaks:
+            continue
         _draw_line(canvas, canvas_w, canvas_h, pts[i], pts[i + 1])
     for x, y in pts:
         if 0 <= x < canvas_w and 0 <= y < canvas_h:
@@ -140,11 +146,20 @@ def render_volume_bars(values, width=48, height=3, style="bright_black"):
 
 
 def render_chart(
-    bars, width=48, price_height=5, volume_height=3, price_style="cyan", volume_style="bright_black"
+    bars,
+    width=48,
+    price_height=5,
+    volume_height=3,
+    price_style="cyan",
+    volume_style="bright_black",
+    breaks=None,
+    gap_marker=None,
 ):
     """组合图表：价格曲线 + 成交量柱，纵向拼接为一段文本。
 
     bars 需按时间升序，字段与 data.fetch_kline 一致（c 为收盘价、v 为成交量）。
+    breaks 休市间隔的 bar 索引集合，这些位置不连线。
+    gap_marker 断点处绘制的标记字符；给出时在底部追加一条标记带。
     """
     if not bars:
         return Text("")
@@ -153,7 +168,7 @@ def render_chart(
     if not closes:
         return Text("")
 
-    curve = render_price_curve(closes, width, price_height, price_style)
+    curve = render_price_curve(closes, width, price_height, price_style, breaks)
     bars_text = render_volume_bars(vols, width, volume_height, volume_style)
 
     out = Text()
@@ -165,7 +180,25 @@ def render_chart(
         if line:
             out.append(line)
             out.append("\n")
+    if gap_marker and breaks:
+        out.append(_gap_row(width, len(closes), breaks, gap_marker))
+        out.append("\n")
     return out
+
+
+def _gap_row(width, count, breaks, marker):
+    """在休市断点下方画一条标记带，标出断在哪儿。"""
+    if count < 2:
+        return Text("")
+    cols = [""] * width
+    for idx in breaks:
+        # 断点落在 bars[idx] 与 bars[idx+1] 之间
+        col = min(width - 1, round((idx + 0.5) * width / (count - 1)))
+        cols[col] = marker
+    row = Text()
+    for c in cols:
+        row.append(c if c else " ")
+    return row
 
 
 def sparkline(values, width=24):
