@@ -215,13 +215,18 @@ def test_quote_table_with_missing_symbol():
     assert table is not None
 
 
-def test_build_view_chart_hidden_has_no_chart():
-    """图表隐藏时不应渲染图表区块。"""
+def test_build_view_renders_without_chart_block():
+    """视图只含行情表、价差、状态栏，不再有底部大图。"""
     bars = [{"c": 1.0, "v": 1.0} for _ in range(10)]
     view = app._build_view(
-        _sample_quotes(), sym.enabled_symbols(), bars, 5, _tr(), False, "12:00:00", chart_on=False
+        _sample_quotes(), sym.enabled_symbols(), bars, 5, _tr(), False, "12:00:00"
     )
-    assert view is not None
+    console = Console(width=120, no_color=True)
+    with console.capture() as cap:
+        console.print(view)
+    out = cap.get()
+    assert "Intraday" not in out
+    assert "price:" not in out
 
 
 def test_i18n_chinese_text_present():
@@ -289,55 +294,6 @@ def _bars(n=30, base=800.0):
     ]
 
 
-def test_chart_appends_live_price_as_last_point():
-    """新浪只给已收盘 K 线，实时价要拼在末端，否则曲线滞后一个周期。"""
-    from rich.console import Console
-
-    bars = _bars()
-    without = app._build_chart(bars, 5, _tr(), width=40)
-    with_live = app._build_chart(bars, 5, _tr(), width=40, live_price=900.0)
-
-    def _plain(view):
-        c = Console(width=60, no_color=True)
-        with c.capture() as cap:
-            c.print(view)
-        return cap.get()
-
-    assert _plain(without) != _plain(with_live)
-
-
-def test_chart_skips_duplicate_live_price():
-    """实时价与末根收盘相同时不追加，避免同一点重画导致形状抖动。"""
-    bars = _bars()
-    same = app._build_chart(bars, 5, _tr(), width=40, live_price=bars[-1]["c"])
-    none = app._build_chart(bars, 5, _tr(), width=40)
-    from rich.console import Console
-
-    def _plain(view):
-        c = Console(width=60, no_color=True)
-        with c.capture() as cap:
-            c.print(view)
-        return cap.get()
-
-    assert _plain(same) == _plain(none)
-
-
-def test_chart_live_price_changes_curve():
-    from rich.console import Console
-
-    bars = _bars()
-    low = app._build_chart(bars, 5, _tr(), width=40, live_price=700.0)
-    high = app._build_chart(bars, 5, _tr(), width=40, live_price=900.0)
-
-    def _plain(view):
-        c = Console(width=60, no_color=True)
-        with c.capture() as cap:
-            c.print(view)
-        return cap.get()
-
-    assert _plain(low) != _plain(high)
-
-
 def test_status_shows_offline():
     en = app._build_status({}, True, "12:00:00", _tr("en")).plain
     zh = app._build_status({}, True, "12:00:00", _tr("zh")).plain
@@ -359,11 +315,12 @@ def test_status_shows_boss_mode():
     assert "[老板模式]" in zh
 
 
-def test_status_shows_chart_state():
-    on = app._build_status({}, False, "12:00:00", _tr("zh"), chart_on=True).plain
-    off = app._build_status({}, False, "12:00:00", _tr("zh"), chart_on=False).plain
-    assert "图表开" in on
-    assert "图表关" in off
+def test_status_shows_period():
+    """状态栏保留 K 线周期，图表开关已随大图移除。"""
+    out = app._build_status({}, False, "12:00:00", _tr("zh"), period=15).plain
+    assert "周期" in out
+    assert "15m" in out
+    assert "图表" not in out
 
 
 # ── 老板模式 ─────────────────────────────────────────────
@@ -425,8 +382,8 @@ def test_help_can_be_hidden():
     assert "q quit" not in cap.get()
 
 
-def test_chart_legend_explains_gap_mark():
-    """底部的 ┆ 是休市标记，图例里必须说明，否则读者猜不到。"""
-    legend = _tr("en")("chart_legend")
-    assert "┆" in legend
-    assert "closed" in legend.lower()
+def test_help_hint_drops_chart_key():
+    """c 键已移除，提示行不该再出现它。"""
+    hint = _tr("en")("help_hint")
+    assert "c chart" not in hint
+    assert "q quit" in hint

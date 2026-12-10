@@ -13,7 +13,6 @@ DEFAULT = {
     "display": {
         "refresh_interval": 3,
         "chart_period": 5,
-        "show_chart": True,
         "lang": "en",
         "colorize": False,
     },
@@ -78,7 +77,6 @@ def get_display():
     return {
         "refresh_interval": disp.get("refresh_interval", DEFAULT["display"]["refresh_interval"]),
         "chart_period": disp.get("chart_period", DEFAULT["display"]["chart_period"]),
-        "show_chart": disp.get("show_chart", DEFAULT["display"]["show_chart"]),
         "lang": i18n.resolve(disp.get("lang", "en")),
         "colorize": disp.get("colorize", False),
     }

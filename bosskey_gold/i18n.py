@@ -38,29 +38,20 @@ _T = {
         "估算值（数据源异步）",
     ),
     "gold_silver_ratio": ("Gold/Silver Ratio", "金银比"),
-    # 图表
-    "chart_title": ("Intraday {period}m", "分时 {period}分钟"),
-    "chart_legend": (
-        "price: bars · volume: shaded bars · ┆ market closed",
-        "价格：柱体 · 成交量：纹理柱 · ┆ 休市断开",
-    ),
+    # K 线周期（走势列标注天级/分钟级用）
     "chart_period": ("Period", "周期"),
-    # 休市断点标记（图表底部的断续提示）
-    "gap_marker": ("┆", "┆"),
     # 状态栏
     "offline": ("[Offline]", "[离线]"),
     "after_hours": ("[Closed]", "[休市]"),
     "last_update": ("Last update:", "最近刷新:"),
     "refresh": ("Refresh:", "刷新间隔:"),
-    "chart_on": ("Chart on", "图表开"),
-    "chart_off": ("Chart off", "图表关"),
     "boss_mode": ("[Boss Mode]", "[老板模式]"),
     # 老板模式
     "boss_running": ("Running time: {elapsed}", "运行时间: {elapsed}"),
     # 快捷键提示
     "help_hint": (
-        "q quit · r refresh · c chart · t period · b boss mode · l language · h help",
-        "q 退出 · r 刷新 · c 图表 · t 周期 · b 老板模式 · l 中英 · h 隐藏提示",
+        "q quit · r refresh · t period · b boss mode · l language · h help",
+        "q 退出 · r 刷新 · t 周期 · b 老板模式 · l 中英 · h 隐藏提示",
     ),
     # CLI
     "cli_symbols": ("Symbols:", "标的:"),

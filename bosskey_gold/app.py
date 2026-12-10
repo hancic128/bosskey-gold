@@ -281,40 +281,6 @@ def _build_premium(quotes, tr, colorize=True):
     return table
 
 
-# ── 图表 ────────────────────────────────────────────────
-
-
-def _build_chart(bars, period, tr, width=60, max_bars=180, live_price=None):
-    """图表区块：分时价格柱 + 成交量柱。
-
-    只画最近 max_bars 根：新浪每周期返回 1023 根，画全部会把当前走势压成
-    一条几乎水平的线，丢掉分时形态。但取太少（比如一根一列）时相邻列
-    高度差过大、锯齿明显，取 3 倍列数左右、每列聚合取均值，走势才平滑。
-    休市间隔处留空并标注，避免把隔夜停盘画成"价格横盘"。
-
-    新浪只返回**已收盘**的 K 线，正在形成的那根不在其中，曲线末端最多滞后
-    一个周期。给出 live_price 时把它作为末根接上，让曲线跟得上行情表。
-    """
-    if not bars:
-        return Text("")
-    recent = list(bars[-max_bars:])
-    if live_price is not None:
-        last = recent[-1] if recent else {}
-        # 与末根收盘价相同就不追加，避免同一点重画
-        if last.get("c") != live_price:
-            recent.append({"d": last.get("d"), "c": live_price, "v": 0.0})
-    # bar_gaps 的索引 i 表示 bars[i] 与 bars[i+1] 之间断开；断口画在
-    # 缺口后的第一根（i+1），别遮住缺口前最后一根有效数据
-    breaks = {i + 1 for i, _ in data.bar_gaps(recent)}
-    chart = charts.render_chart(recent, width=width, breaks=breaks, gap_marker=tr("gap_marker"))
-    head = Text()
-    head.append(tr("chart_title", period=period), style="bold cyan")
-    head.append("  ")
-    head.append(tr("chart_legend"), style="bright_black")
-    head.append("\n")
-    return Group(head, chart)
-
-
 # ── 状态栏 ──────────────────────────────────────────────
 
 
@@ -324,13 +290,12 @@ def _build_status(
     ts,
     tr,
     colorize=True,
-    chart_on=True,
     period=5,
     interval=3,
     closed=False,
     boss_mode=False,
 ):
-    """底部状态行：刷新时间、图表状态、休市标记。"""
+    """底部状态行：刷新时间、K 线周期、休市标记。"""
     text = Text()
     if offline:
         text.append(tr("offline") + " ", style="bold red")
@@ -343,8 +308,6 @@ def _build_status(
     text.append(tr("refresh") + f" {interval}s", style="bright_black")
     text.append("  ")
     text.append(f"{tr('chart_period')}: {period}m", style="bright_black")
-    text.append("  ")
-    text.append(tr("chart_on") if chart_on else tr("chart_off"), style="bright_black")
     return text
 
 
@@ -361,7 +324,6 @@ def main_loop(cfg, lang_code=None):
     display = cfg.get("display", {})
     interval = display.get("refresh_interval", 3)
     period = display.get("chart_period", 5)
-    chart_on = display.get("show_chart", True)
     colorize = bool(display.get("colorize", False))
 
     lang_state = lang(lang_code if lang_code is not None else display.get("lang", "en"))
@@ -425,7 +387,6 @@ def main_loop(cfg, lang_code=None):
                     offline,
                     ts,
                     colorize=colorize,
-                    chart_on=chart_on,
                     show_help=show_help,
                     interval=interval,
                     width=live.console.width,
@@ -442,8 +403,6 @@ def main_loop(cfg, lang_code=None):
                     boss_mode = not boss_mode
                     if boss_mode:
                         boss.reset()
-                if key == "c":  # 图表显示/隐藏
-                    chart_on = not chart_on
                 if key == "t":  # 切换 K 线周期
                     period = 5 if period == 60 else period + 5
                     kline_period = period
@@ -464,7 +423,6 @@ def main_loop(cfg, lang_code=None):
                         now.strftime("%H:%M:%S"),
                         tr,
                         colorize,
-                        chart_on,
                         kline_period,
                         interval,
                         closed=not _in_session(now),
@@ -500,7 +458,6 @@ def main_loop(cfg, lang_code=None):
                         offline,
                         ts,
                         colorize=colorize,
-                        chart_on=chart_on,
                         show_help=show_help,
                         interval=interval,
                         width=live.console.width,
@@ -526,7 +483,6 @@ def _build_view(
     offline,
     ts,
     colorize=True,
-    chart_on=True,
     show_help=True,
     interval=3,
     width=None,
@@ -542,12 +498,6 @@ def _build_view(
         spark_data = {"shfe_au": [b["c"] for b in bars[-span:] if b.get("c") is not None]}
     parts = [_build_quote_table(quotes, order, tr, colorize, spark_data, width, period)]
     parts.append(_build_premium(quotes, tr, colorize))
-    if chart_on and bars:
-        main_quote = quotes.get("nf_AU0") if quotes else None
-        live = main_quote.get("price") if main_quote else None
-        # 图表宽度跟随终端：窄屏时不画到屏幕外，宽屏时铺满
-        chart_width = max(20, min(width or 60, 100))
-        parts.append(_build_chart(bars, period, tr, width=chart_width, live_price=live))
     parts.append(
         _build_status(
             quotes,
@@ -555,7 +505,6 @@ def _build_view(
             ts,
             tr,
             colorize,
-            chart_on,
             period,
             interval,
             closed,

@@ -7,17 +7,15 @@
 refresh_interval = 3
 
 # K 线周期，分钟。可选 5 / 15 / 30 / 60（5）
+# 影响表格 Trend 列的级别标注与采样密度。
 chart_period = 5
-
-# 启动时是否显示图表（true）
-show_chart = true
 
 # 界面语言：en / zh（en）
 # 老板模式下的编译日志始终是英文，这是伪装效果的一部分。
 lang = "en"
 
 # 是否启用红绿着色（false）
-# 默认关闭：单色终端下也能靠盲文曲线 / 方块柱区分数据。
+# 默认关闭：单色终端下也能靠方块字符区分数据。
 colorize = false
 
 [symbols]
