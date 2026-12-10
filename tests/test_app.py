@@ -4,7 +4,7 @@ from datetime import datetime
 
 from rich.console import Console
 
-from bosskey_gold import app, charts
+from bosskey_gold import app, charts, spark
 from bosskey_gold import symbols as sym
 from bosskey_gold.i18n import lang
 
@@ -466,6 +466,12 @@ def test_status_shows_daily_label():
     assert "Period: 30d" in out
 
 
+def _spark_for(bars, period, width):
+    """按运行时的口径把 K 线压成走势数据，避免测试自己另写一套采样规则。"""
+    span = spark.bar_span(period, len(bars), width=width)
+    return {"shfe_au": spark.closes(bars, span)}
+
+
 def _trend_cells(view, width=160):
     """取出视图里 SHFE Gold 那行的走势字符。"""
     console = Console(width=10000, no_color=True)
@@ -483,17 +489,20 @@ def test_daily_trend_is_as_wide_as_minute_trend():
     """30 日档和分钟档在表格里占同样宽度，不能显得更窄。"""
     quotes, order = _sample_quotes(), sym.enabled_symbols()
     bars = [{"c": float(100 + i)} for i in range(500)]
-    d = _trend_cells(app._build_view(quotes, order, bars, 0, _tr("en"), False, "0", width=160))
-    m = _trend_cells(app._build_view(quotes, order, bars, 5, _tr("en"), False, "0", width=160))
+    daily = _spark_for(bars, 0, 160)
+    minute = _spark_for(bars, 5, 160)
+    d = _trend_cells(app._build_view(quotes, order, daily, 0, _tr("en"), False, "0", width=160))
+    m = _trend_cells(app._build_view(quotes, order, minute, 5, _tr("en"), False, "0", width=160))
     assert len(d) == len(m)
 
 
 def test_daily_trend_spans_full_width_not_just_30():
     """30 个交易日要铺满走势列，而不是只画 30 个字符就停。"""
+    bars = [{"c": float(100 + i)} for i in range(500)]
     view = app._build_view(
         _sample_quotes(),
         sym.enabled_symbols(),
-        [{"c": float(100 + i)} for i in range(500)],
+        _spark_for(bars, 0, 160),
         0,
         _tr("en"),
         False,
@@ -501,3 +510,53 @@ def test_daily_trend_spans_full_width_not_just_30():
         width=160,
     )
     assert len(_trend_cells(view)) > 30
+
+
+def _all_trend_cells(view):
+    """取出每一行行尾的走势字符，用来确认所有标的都画了走势。"""
+    console = Console(width=10000, no_color=True)
+    with console.capture() as cap:
+        console.print(view)
+    out = []
+    for ln in cap.get().split("\n"):
+        cell = ln.split()[-1] if ln.split() else ""
+        # 只认"整格都是方块"的行尾，避免把普通数字列当成走势
+        if cell and set(cell) <= set(charts._BLOCKS):
+            out.append(cell)
+    return out
+
+
+def test_every_symbol_with_data_gets_a_trend():
+    """关键回归：走势数据不再是"只有沪金"，有数据的标的都要画出来。"""
+    bars = [{"c": float(100 + i)} for i in range(200)]
+    keys = ["shfe_au", "shfe_ag", "xauusd", "usdcny"]
+    spark_data = {k: spark.closes(bars, 60) for k in keys}
+    view = app._build_view(
+        _sample_quotes(),
+        sym.enabled_symbols(),
+        spark_data,
+        5,
+        _tr("en"),
+        False,
+        "0",
+        width=160,
+    )
+    cells = _all_trend_cells(view)
+    # 渲染出来的是显示名，不是 key；按数量断言即可证明不止沪金一行
+    assert len(cells) == len(keys)
+
+
+def test_symbol_without_data_falls_back_to_placeholder():
+    """没有 K 线的标的（上金所）要留空，不能拿别人的走势去填。"""
+    bars = [{"c": float(100 + i)} for i in range(200)]
+    view = app._build_view(
+        _sample_quotes(),
+        sym.enabled_symbols(),
+        {"shfe_au": spark.closes(bars, 60)},
+        5,
+        _tr("en"),
+        False,
+        "0",
+        width=160,
+    )
+    assert len(_all_trend_cells(view)) == 1

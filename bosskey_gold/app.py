@@ -17,7 +17,7 @@ from rich.live import Live
 from rich.table import Table
 from rich.text import Text
 
-from . import charts, data, indicators
+from . import charts, data, indicators, spark
 from . import symbols as sym
 from .boss import BossGenerator
 from .i18n import lang
@@ -168,7 +168,9 @@ def _natural_width(contents, tr, period=5):
     return total + 2 * (len(contents) - 1)  # 列间隔
 
 
-def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=None, period=5):
+def _build_quote_table(
+    quotes, order, tr, colorize=True, spark_data=None, width=None, period=5, pending=None
+):
     """行情表：按 order 中的标的顺序渲染。
 
     列按终端宽度自适应：窄屏时从右往左依次隐藏次要列（迷你走势 → 均价 →
@@ -276,10 +278,16 @@ def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=
 
     for sym_, row in zip(order, rows):
         spark = ""
+        style = None
         if spark_data and sym_.key in spark_data:
             spark = charts.sparkline(spark_data[sym_.key], width=spark_width)
+            style = "bright_black" if spark else None
+        elif sym_.key in (pending or ()):
+            # 还在取：占位，别让人以为这一路没数据
+            spark = "…"
+            style = "bright_black"
         cells = dict(row)
-        cells["col_spark"] = Text(spark, style="bright_black" if spark else None)
+        cells["col_spark"] = Text(spark, style=style)
         table.add_row(*[cells[key] for key, _, _ in columns])
     return table
 
@@ -357,6 +365,7 @@ def _build_status(
     interval=3,
     closed=False,
     boss_mode=False,
+    sparks_loading=False,
 ):
     """底部状态行：刷新时间、K 线周期、休市标记。"""
     text = Text()
@@ -371,6 +380,10 @@ def _build_status(
     text.append(tr("refresh") + f" {interval}s", style="bright_black")
     text.append("  ")
     text.append(f"{tr('chart_period')}: {_period_label(period)}", style="bright_black")
+    if sparks_loading:
+        # 走势在后台取，首屏会先空一列；不说明的话看起来像坏了
+        text.append("  ")
+        text.append(tr("trend_loading"), style="bright_black")
     return text
 
 
@@ -399,7 +412,6 @@ def main_loop(cfg, lang_code=None):
         order = sym.enabled_symbols()
 
     # 主行情标的（沪金主力）用于图表与价差计算
-    main_symbol = sym.resolve("shfe_au")
 
     boss = BossGenerator()
     boss_mode = False
@@ -412,29 +424,17 @@ def main_loop(cfg, lang_code=None):
     last_refresh = datetime.now().timestamp()
 
     # 图表 K 线缓存：按周期缓存，切换周期时重新拉取
-    kline_cache = {}
     kline_period = period
-    bars = []
 
-    def _load_bars():
-        """拉取当前周期 K 线。
+    def _fetch_spark(symbol, p):
+        """后台线程用：取单个标的当前周期的 K 线。日线档走 kind="Daily"。"""
+        if p == 0:
+            return data.fetch_kline_cached(symbol.sina, kind="Daily")
+        return data.fetch_kline_cached(symbol.sina, period=p)
 
-        每次都重新请求：K 线是图表的唯一数据源，命中旧缓存会让曲线停在
-        启动那一刻——行情在跳，曲线不动。
-        """
-        nonlocal bars
-        if kline_period == 0:
-            fetched = data.fetch_kline(main_symbol.sina, kind="Daily")
-        else:
-            fetched = data.fetch_kline(main_symbol.sina, period=kline_period)
-        if fetched is None:
-            # 请求失败时保留上一份数据，避免图表整段消失
-            bars = kline_cache.get(kline_period) or []
-            return
-        kline_cache[kline_period] = fetched
-        bars = fetched
-
-    _load_bars()
+    sparks = spark.SparkLoader(
+        order, _fetch_spark, period=kline_period, eligible=lambda s: data.has_kline_source(s.sina)
+    ).start()
 
     fd = sys.stdin.fileno()
     old_tty = termios.tcgetattr(fd)
@@ -442,24 +442,32 @@ def main_loop(cfg, lang_code=None):
         _setup_tty(fd)
 
         with Live(auto_refresh=False, screen=True) as live:
-            ts = datetime.now().strftime("%H:%M:%S")
-            live.update(
-                _build_view(
-                    quotes,
-                    order,
-                    bars,
-                    kline_period,
-                    tr,
-                    offline,
-                    ts,
-                    colorize=colorize,
-                    show_help=show_help,
-                    interval=interval,
-                    width=live.console.width,
-                    closed=not _in_session(),
-                ),
-                refresh=True,
-            )
+
+            def render(period_now, closed_now, width=None):
+                """取后台已备好的走势并渲染；不发请求，切周期和按键都不卡。"""
+                sparks.request(period_now)
+                spark_data, loading, pending = sparks.snapshot(width=width or live.console.width)
+                live.update(
+                    _build_view(
+                        quotes,
+                        order,
+                        spark_data,
+                        period_now,
+                        tr,
+                        offline,
+                        datetime.now().strftime("%H:%M:%S"),
+                        colorize=colorize,
+                        show_help=show_help,
+                        interval=interval,
+                        width=width or live.console.width,
+                        closed=closed_now,
+                        sparks_loading=loading,
+                        pending=pending,
+                    ),
+                    refresh=True,
+                )
+
+            render(kline_period, not _in_session())
 
             while True:
                 key = _read_key(fd)
@@ -470,9 +478,7 @@ def main_loop(cfg, lang_code=None):
                     if boss_mode:
                         boss.reset()
                 if key == "t":  # 切换 K 线周期（分钟档逐个递进，末尾是 30 日）
-                    period = _next_period(period)
-                    kline_period = period
-                    _load_bars()
+                    kline_period = _next_period(kline_period)
                 if key == "l":  # 中英切换（会话内，不持久化）
                     lang_state = lang("zh" if lang_state["code"] == "en" else "en")
                     tr = lang_state["t"]
@@ -499,7 +505,6 @@ def main_loop(cfg, lang_code=None):
 
                 # ── 行情 ──
                 now = datetime.now()
-                ts = now.strftime("%H:%M:%S")
                 closed = not _in_session(now)
                 elapsed = now.timestamp() - last_refresh
 
@@ -510,27 +515,9 @@ def main_loop(cfg, lang_code=None):
                     else:
                         offline = False
                         quotes = result
-                    # 图表数据随行情刷新（K 线接口同时给出最新一根）
-                    _load_bars()
                     last_refresh = now.timestamp()
 
-                live.update(
-                    _build_view(
-                        quotes,
-                        order,
-                        bars,
-                        kline_period,
-                        tr,
-                        offline,
-                        ts,
-                        colorize=colorize,
-                        show_help=show_help,
-                        interval=interval,
-                        width=live.console.width,
-                        closed=closed,
-                    ),
-                    refresh=True,
-                )
+                render(kline_period, closed)
     except KeyboardInterrupt:
         pass
     finally:
@@ -543,7 +530,7 @@ def main_loop(cfg, lang_code=None):
 def _build_view(
     quotes,
     order,
-    bars,
+    spark_data,
     period,
     tr,
     offline,
@@ -554,28 +541,15 @@ def _build_view(
     width=None,
     closed=False,
     boss_mode=False,
+    sparks_loading=False,
+    pending=None,
 ):
-    """组装整屏视图。"""
-    # 迷你走势：覆盖最近约一个交易日的 K 线，太短看不出日内形态。
-    # 5 分钟线一天约 100 根（含夜盘）；其他周期按同等的"一日跨度"折算，
-    # 但至少取 24 根，否则 60m 周期只剩 8 根，画出来就是几根竖条。
-    #
-    # 采样粒度跟着走势列宽度走：每列平均压 3 根，一根一列必然锯齿，
-    # 压太多又会把日内起伏抹平。走势列宽约等于终端宽度减去其余列的
-    # 常见占宽（约 95 列），估小无害——列比数据多时是重复填充，列比
-    # 数据少才会截断。
-    spark_data = None
-    if bars:
-        if period == 0:
-            # 日线档：最近 30 个交易日，不做分钟级的"一日跨度"换算
-            span = min(len(bars), _DAILY_DAYS)
-        else:
-            cols = max(12, (width or 100) - 95)
-            want = cols * 3
-            day_span = round(480 / max(period, 1))
-            span = max(24, min(len(bars), max(day_span, want)))
-        spark_data = {"shfe_au": [b["c"] for b in bars[-span:] if b.get("c") is not None]}
-    parts = [_build_quote_table(quotes, order, tr, colorize, spark_data, width, period)]
+    """组装整屏视图。
+
+    ``spark_data`` 是 {标的 key: [收盘价, ...]}，由后台加载器准备好；这里只负责
+    渲染，不做任何网络请求，否则会卡住按键响应。
+    """
+    parts = [_build_quote_table(quotes, order, tr, colorize, spark_data, width, period, pending)]
     parts.append(_build_premium(quotes, tr, colorize))
     parts.append(
         _build_status(
@@ -588,6 +562,7 @@ def _build_view(
             interval,
             closed,
             boss_mode,
+            sparks_loading,
         )
     )
     if show_help:

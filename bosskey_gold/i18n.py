@@ -46,6 +46,7 @@ _T = {
     "last_update": ("Last update:", "最近刷新:"),
     "refresh": ("Refresh:", "刷新间隔:"),
     "boss_mode": ("[Boss Mode]", "[老板模式]"),
+    "trend_loading": ("[Trend loading…]", "[走势载入中…]"),
     # 老板模式
     "boss_running": ("Running time: {elapsed}", "运行时间: {elapsed}"),
     # 快捷键提示
