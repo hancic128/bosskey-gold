@@ -140,18 +140,18 @@ bosskey-gold --lang zh  # 中文界面
  Premium                     +0.47%  
  Gold/Silver Ratio           75.09   
  estimated (async sources)           
-Intraday 5m  price: block curve · volume: solid bars · ┆ market closed
+Intraday 5m  price: dot line · volume: solid bars · ┆ market closed
 
-               █▄█                                          
-               █ █                                          
-▄▄▄▄▄▄██▄▄█    █ ██▄█▄█          █▄█▄█▄▄█ █▄█▄█         ▄▄▄▄
-          ████ █  ██  ██      ▄▄▄█ ████     ████▄▄▄▄▄▄▄██   
-                       █      █                             
-                       ▄███████                             
+               ··                                           
+                 ·                                          
+··········       · ···            ·· · ·· ··· ·          ···
+          ····    ·   ·        ···  · ·      · ··········   
+                       · ·  · ·                             
+                       ·· ·· ·                              
                █                                            
                █  █                                         
                ██ ██   █ █                                  
-              ┆                           ┆                 
+               ┆                          ┆                 
 
 Last update: 14:45:12  Refresh: 3s  Period: 5m  Chart on
 q quit · r refresh · c chart · t period · b boss mode · l language · h help
@@ -161,15 +161,21 @@ q quit · r refresh · c chart · t period · b boss mode · l language · h hel
 
 ### 关于图表
 
-曲线用**方块字符**（U+2580 区）绘制，不用盲文点阵。盲文每个字符格只覆盖
-2×4 个点位，画出来是一串稀疏的点，不像线；方块字符自带半格填充，纵向
-连续、边缘平齐。
+价格曲线用 `·` 点阵绘制，每个字符列落一个点。试过另外两种画法，都不合适：
+
+- **方块字符**（U+2580 区）：每列被涂实，整条线看起来像一条粗带子，
+  走势细节被糊掉——曲线该细的地方粗了，反而看不清。
+- **盲文点阵**（U+2800 区）：点位密度过高、字形破碎，读起来像噪点。
+
+`·` 每列一个点，相邻列靠字符宽度自然衔接成线；只有相邻列跨过 2 行以上
+（陡跌或急涨）才在中间补点，否则那段会碎成互不相接的孤点。平缓段不补，
+所以整条线始终保持细。
 
 视觉语言**不依赖颜色**——单色终端、缺色块字体的终端上同样可读：
 
 | 元素 | 表现 |
 |---|---|
-| 价格 | 方块细线（`▄` 半格收边 + `█` 填充） |
+| 价格 | `·` 细点线，陡峭段补点连接 |
 | 成交量 | 实心方块柱，与价格曲线之间留空行 |
 | 休市 | 曲线断开，底部 `┆` 标出位置 |
 
@@ -188,18 +194,21 @@ q quit · r refresh · c chart · t period · b boss mode · l language · h hel
 所以曲线在这些位置**断开**，底部用 `┆` 标出断在哪儿：
 
 ```
-Intraday 5m  price: block curve · volume: solid bars · ┆ market closed
+Intraday 5m  price: dot line · volume: solid bars · ┆ market closed
 
-               █▄█
-               █ █
-▄▄▄▄▄▄██▄▄█    █ ██▄█▄█          █▄█▄█▄▄█ █▄█▄█         ▄▄▄▄
-          ████ █  ██  ██      ▄▄▄█ ████     ████▄▄▄▄▄▄▄██
-                       █      █
-                       ▄███████
-               █
-               █  █
-               ██ ██   █ █
-              ┆                           ┆
+               ··                                           
+                 ·                                          
+··········       · ···            ·· · ·· ··· ·          ···
+          ····    ·   ·        ···  · ·      · ··········   
+                       · ·  · ·                             
+                       ·· ·· ·                              
+               █                                            
+               █  █                                         
+               ██ ██   █ █                                  
+               ┆                          ┆                 
+
+Last update: 14:45:12  Refresh: 3s  Period: 5m  Chart on
+q quit · r refresh · c chart · t period · b boss mode · l language · h help
 ```
 
 x 轴保持等距而不是按真实时长分配——否则一段 7 小时的隔夜停盘会把实际走势

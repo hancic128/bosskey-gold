@@ -1,21 +1,25 @@
-"""终端内嵌图表：方块阶梯曲线 + 实心方块成交量柱。
+"""终端内嵌图表：细点线价格曲线 + 实心方块成交量柱。
 
 不依赖 rich 的 sparkline（部分 rich 版本不自带），全部自绘。
 
-刻意不用盲文点阵（U+2800 区）：盲文字形只覆盖每个字符格内 2×4 个点位，
-渲染出来是一串稀疏的点，肉眼不像"线"。方块字符（U+2580 区）自带完整的
-半格与八分之一格填充，纵向连续、边缘平齐，才是终端里画曲线该用的东西。
+价格曲线用 `·` 点阵连成细线——方块填充（U+2580 区）会把每列涂实，
+整条线看起来像一条粗带子，走势细节被糊掉；盲文点阵（U+2800 区）虽然
+细，但点位密度过高、字形破碎，读起来像噪点。折中的 `·` 每列一个点，
+纵向插值连接，既细又能看清形态。
 
 视觉语言靠**形状**区分，不靠颜色：
-- 价格：方块阶梯曲线（实心，自底部向上填充）
+- 价格：`·` 细点线
 - 成交量：方块柱（与价格曲线之间留出空行分隔）
 - 休市：曲线断开，底部用竖虚线标出缺口位置
 """
 
 from rich.text import Text
 
-# 纵向八分之一格填充，自下而上：▁▂▃▄▅▆▇█
+# 纵向八分之一格填充，自下而上：▁▂▃▄▅▆▇█（仅成交量柱使用）
 _BLOCKS = "▁▂▃▄▅▆▇█"
+
+# 价格曲线的点：半高句点，比 ASCII '.' 更居中、更轻
+_DOT = "·"
 
 # 休市断点标记：竖虚线，与实心方块区分得开
 GAP_MARK = "┆"
@@ -54,7 +58,11 @@ def _columns(values, width):
 
 
 def _break_columns(nbars, width, breaks):
-    """把 bar 索引上的断点换算成字符列索引。"""
+    """把 bar 索引上的断点换算成字符列索引。
+
+    nbars 必须是**压缩前**的 bar 数量：breaks 里存的是原始 bar 索引，
+    用压缩后的列数做比例会把所有断点挤到最后一列。
+    """
     cols = set()
     if not breaks or nbars <= 1:
         return cols
@@ -64,11 +72,14 @@ def _break_columns(nbars, width, breaks):
 
 
 def render_price_curve(values, width=48, height=6, style="cyan", breaks=None):
-    """方块曲线（细线，非实心填充），返回 rich Text。
+    """细点线价格曲线，返回 rich Text。
 
-    用半格方块（▄ 与 █）把相邻两列的纵向区间连起来，得到连续、边缘平齐
-    的细线。不用整列填充：从底填到顶会让价格波动全挤在顶部，看起来像
-    一堵实心墙，形态反而丢失。
+    每个字符列落一个 `·`，落在该列价格对应的行上。相邻列若跨过 2 行以上，
+    中间补点把缺口连上——不补的话陡跌处会碎成互不相接的孤点，看不出是
+    一条线。只在陡峭段补，平缓段保持单点，整条线仍然是细的。
+
+    不做整列填充、也不用方块：那样每列被涂实，曲线会变成一条粗带子。
+
     breaks 为断点 bar 索引集合：对应列留空，表示该段休市——
     把停盘连成平线会被误读成"价格横盘"。
     """
@@ -77,23 +88,19 @@ def render_price_curve(values, width=48, height=6, style="cyan", breaks=None):
     cols = _columns(values, width)
     norm, _, _ = _normalize(cols)
     n = len(cols)
-    units = height * 2  # 纵向可用的半格总数
-    lv = [round(v * (units - 1)) for v in norm]
-    break_cols = _break_columns(n, width, breaks)
+    lv = [round(v * (height - 1)) for v in norm]
+    # 断点索引属于原始 bar 序列，比例必须按 len(values) 算而非压缩后的 n
+    break_cols = _break_columns(len(values), width, breaks)
 
     grid = [[" "] * width for _ in range(height)]
     for c in range(min(n, width)):
         if c in break_cols:
             continue
-        # 与左邻值之间的垂直区间也要填上，否则陡峭处会断成散点
-        prev = lv[c - 1] if c > 0 else lv[c]
-        lo, hi = min(prev, lv[c]), max(prev, lv[c])
-        for r in range(height):
-            u0 = (height - 1 - r) * 2  # 本行底边对应的半格
-            if u0 + 1 >= lo and u0 <= hi:
-                grid[r][c] = _BLOCKS[-1]
-        top = height - 1 - lv[c] // 2
-        grid[top][c] = "▄" if lv[c] % 2 == 0 else _BLOCKS[-1]
+        grid[height - 1 - lv[c]][c] = _DOT
+        # 跨行超过 1 才补，避免平缓段也被填实
+        if c > 0 and (c - 1) not in break_cols and abs(lv[c] - lv[c - 1]) > 1:
+            for y in range(min(lv[c], lv[c - 1]) + 1, max(lv[c], lv[c - 1])):
+                grid[height - 1 - y][c] = _DOT
 
     text = Text()
     for row in grid:

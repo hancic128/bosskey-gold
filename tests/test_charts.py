@@ -1,4 +1,4 @@
-"""Tests for charts — 方块曲线与成交量柱的渲染。"""
+"""Tests for charts — 细点线价格曲线与方块成交量柱的渲染。"""
 
 from bosskey_gold import charts
 
@@ -20,17 +20,55 @@ def test_price_curve_single_point():
     assert any(ch.strip() for ch in out)
 
 
-def test_price_curve_flat_series_is_straight_line():
-    """全等值序列应画成一条等高线：每一列的纵向剖面完全相同。
+def test_price_curve_flat_series_is_single_dot_row():
+    """全等值序列应落在同一行，每列一个点。"""
+    out = charts.render_price_curve([7.0] * 5, width=5, height=3).plain
+    lines = [ln for ln in out.split("\n") if ln.strip()]
+    assert len(lines) == 1, "水平线应只占一行"
+    assert lines[0] == charts._DOT * 5
 
-    方块填充下"水平线"可能横跨整格 + 半格两行（█ 与 ▄），
-    所以不能断言只占一行，要比对各列剖面是否一致。
+
+def test_price_curve_uses_no_block_glyphs():
+    """价格线必须是细点线，不能出现方块/柱体字符。"""
+    out = charts.render_price_curve(list(range(30)), width=30, height=8).plain
+    blocks = [c for c in out if 0x2580 <= ord(c) <= 0x259F]
+    assert not blocks, f"不应有方块字符，实际出现 {set(blocks)}"
+    # 盲文也不该回来
+    braille = [c for c in out if 0x2800 <= ord(c) <= 0x28FF]
+    assert not braille, "不应使用盲文点阵"
+
+
+def test_price_curve_is_sparse_not_filled():
+    """细线的关键：绝大多数格子是空白，而不是被涂满。
+
+    用平滑序列而非锯齿波：锯齿波每列都跨满高度，本来就该补点，
+    拿来测"稀疏"没有意义。
     """
-    out = charts.render_price_curve([7.0] * 5, width=10, height=3).plain
-    lines = [ln for ln in out.split("\n") if ln]
-    profiles = [tuple(ln[i] for ln in lines) for i in range(5)]
-    assert len(set(profiles)) == 1, "所有列高度应一致"
-    assert any(ch.strip() for ch in profiles[0]), "曲线应有内容"
+    values = [100 + 0.3 * i + (0.4 if i % 3 == 0 else 0.0) for i in range(60)]
+    out = charts.render_price_curve(values, width=60, height=8).plain
+    cells = [c for c in out if c != "\n"]
+    ink = sum(1 for c in cells if c.strip())
+    assert ink / len(cells) < 0.25, f"墨迹占比过高({ink / len(cells):.1%})，看起来会像实心块"
+
+
+def test_price_curve_flat_columns_are_single_dot():
+    """平缓段每列只落一个点，不补竖线。"""
+    vals = [5.0, 5.0, 5.0, 5.0]
+    out = charts.render_price_curve(vals, width=4, height=8).plain
+    rows = out.rstrip("\n").split("\n")
+    for c in range(4):
+        marked = sum(1 for r in rows if r[c] == charts._DOT)
+        assert marked == 1, f"平缓列 {c} 有 {marked} 个点，应为 1"
+
+
+def test_price_curve_steep_column_bridges_gap():
+    """跨行超过 1 的陡峭处才补点，避免碎成互不相接的孤点。"""
+    out = charts.render_price_curve([1.0, 9.0], width=2, height=8).plain
+    rows = out.rstrip("\n").split("\n")
+    bridged = sum(1 for r in rows if r[1] == charts._DOT)
+    assert bridged > 1, "陡峭列应补点连接"
+    # 但补的点不应铺满整列
+    assert bridged < len(rows), "不应把整列填死"
 
 
 def _ink_rows(text):
@@ -138,3 +176,25 @@ def test_no_gap_marker_without_breaks():
     bars = [{"c": 100.0 + i, "v": 1.0} for i in range(20)]
     out = charts.render_chart(bars, width=40, gap_marker="┆")
     assert "┆" not in out.plain
+
+
+def test_break_columns_uses_original_bar_count():
+    """断点索引属于原始 bar 序列，不能用压缩后的列数做比例。
+
+    回归：480 根 bar 压到 60 列时，若误用 60 算比例，断点 300 会落到
+    第 59 列（最右侧），断线位置完全错位。
+    """
+    assert charts._break_columns(480, 60, {300}) == {37}
+    assert charts._break_columns(60, 60, {20}) == {20}
+
+
+def test_gap_column_is_blank():
+    """断点所在列必须留空，不能有曲线穿越。"""
+    vals = [800.0 + (i % 10) * 0.5 for i in range(60)]
+    rows = (
+        charts.render_price_curve(vals, width=60, height=6, breaks={20, 45})
+        .plain.rstrip("\n")
+        .split("\n")
+    )
+    for col in (20, 45):
+        assert all(r[col] == " " for r in rows), f"第 {col} 列应为空白断口"
