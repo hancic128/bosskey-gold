@@ -1,0 +1,33 @@
+# bosskey-gold 配置示例
+#
+# 复制到 ~/.bosskey-gold.toml 后生效。所有字段都可省略，缺省值见括号注释。
+
+[display]
+# 行情刷新间隔，秒（3）
+refresh_interval = 3
+
+# K 线周期，分钟。可选 5 / 15 / 30 / 60（5）
+chart_period = 5
+
+# 启动时是否显示图表（true）
+show_chart = true
+
+# 界面语言：en / zh（en）
+# 老板模式下的编译日志始终是英文，这是伪装效果的一部分。
+lang = "en"
+
+# 是否启用红绿着色（false）
+# 默认关闭：单色终端下也能靠盲文曲线 / 方块柱区分数据。
+colorize = false
+
+[symbols]
+# 启用哪些标的，按显示顺序排列。
+# 可用 key：bosskey-gold list
+enabled = [
+    "shfe_au",       # 沪金主力
+    "shfe_ag",       # 沪银主力
+    "sge_au9999",    # 上金所 Au99.99
+    "xauusd",        # 伦敦金（美元/盎司）
+    "usdcny",        # 美元兑人民币
+    "etf_518880",    # 黄金 ETF 518880
+]
