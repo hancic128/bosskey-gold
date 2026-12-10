@@ -33,6 +33,19 @@ pip install -e .
 
 需要 Python 3.10+。
 
+### 不安装直接跑
+
+如果 `pip install -e .` 因为环境问题失败（比如解释器自带的 stdlib 缺失），
+可以只装依赖、直接从源码运行：
+
+```bash
+pip install rich tomlkit requests
+python -m bosskey_gold
+```
+
+这样一来不产生任何 .pth / editable 钩子，绕开 site-packages 的初始化链路。
+适合装在 pyenv / conda 这类环境里、或者只想临时试一下的场景。
+
 ## 使用
 
 ```bash
