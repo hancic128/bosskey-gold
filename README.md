@@ -128,30 +128,30 @@ bosskey-gold --lang zh  # 中文界面
 ───────────────────────────────────────────────────────────────────────────────────────────────────────────────
  SHFE Gold         814.50    +0.48%   821.64    807.96    336.2k   172.3k    814.42   ▆▆██▆▆▅▅▅▅▅▄▇▇▅▂▃▅▄▅▄▄▄▅ 
  SHFE Silver       10847     +0.83%   11200     10692     1.20M    290.2k    10944                             
- SGE Au99.99       812.00    +0.12%   818.00    806.00    466.4k   1.5k      --                                
- London Gold       3780.00   -1.37%   3780.35   3754.28   --       --        --                                
- USD/CNY           6.6710    -0.06%   6.6710    6.6705    --       --        --                                
+ SGE Au99.99       811.99    +0.12%   818.00    806.00    504.6k   1         --                                
+ London Gold       3771.72   -1.59%   3772.07   3754.28   --       --        --                                
+ USD/CNY           6.6707    -0.06%   6.6710    6.6699    --       --        --                                
  Gold ETF 518880   7.709     +0.71%   --        --        6.87M    --        --                                
       Domestic vs International      
- London Gold                 3780.00 
- USD/CNY                     6.6710  
- Converted CNY/g             810.73  
- Spread CNY/g                +3.77   
- Premium                     +0.47%  
+ London Gold                 3771.72 
+ USD/CNY                     6.6707  
+ Converted CNY/g             808.91  
+ Spread CNY/g                +5.59   
+ Premium                     +0.69%  
  Gold/Silver Ratio           75.09   
  estimated (async sources)           
-Intraday 5m  price: dot line · volume: solid bars · ┆ market closed
+Intraday 5m  price: line · volume: solid bars · ┆ market closed
 
-               ··                                           
-                 ·                                          
-··········       · ···            ·· · ·· ··· ·          ···
-          ····    ·   ·        ···  · ·      · ··········   
-                       · ·  · ·                             
-                       ·· ·· ·                              
+                ─╯                                          
+                 │                                          
+──────────╯      ╭────╯           ╰─────── ─────╯        ╰──
+          ╭────       ╭╯       ╰──╮             ╭────────╮  
+                       │      ╰╮                            
+                       ╭──────╮                             
                █                                            
                █  █                                         
                ██ ██   █ █                                  
-               ┆                          ┆                 
+                ┆                          ┆                
 
 Last update: 14:45:12  Refresh: 3s  Period: 5m  Chart on
 q quit · r refresh · c chart · t period · b boss mode · l language · h help
@@ -161,21 +161,24 @@ q quit · r refresh · c chart · t period · b boss mode · l language · h hel
 
 ### 关于图表
 
-价格曲线用 `·` 点阵绘制，每个字符列落一个点。试过另外两种画法，都不合适：
+价格曲线用 box-drawing 字符（`─│╭╮╰╯`）连接，和 `asciichartpy` 这类成熟
+终端图表库是同一套画法。三种方案都试过：
 
-- **方块字符**（U+2580 区）：每列被涂实，整条线看起来像一条粗带子，
-  走势细节被糊掉——曲线该细的地方粗了，反而看不清。
-- **盲文点阵**（U+2800 区）：点位密度过高、字形破碎，读起来像噪点。
+| 方案 | 问题 |
+|---|---|
+| 方块填充（U+2580 区） | 每列被涂实，整条线像一条粗带子，形态被糊掉 |
+| 单点 `·` | 水平段就是 `······`，是一串点而不是线 |
+| box-drawing | 水平段连续实线，升降段 `╭╮╰╯` 转折 + `│` 补竖线 |
 
-`·` 每列一个点，相邻列靠字符宽度自然衔接成线；只有相邻列跨过 2 行以上
-（陡跌或急涨）才在中间补点，否则那段会碎成互不相接的孤点。平缓段不补，
-所以整条线始终保持细。
+终端一个字符就是一个像素，想画出**连续**的线只能用 box-drawing。
+渲染前会先做一次 3 点中值滤波：密集的 1 行来回跳动会让折线退化成
+`╰╯╰╯` 碎片，中值能抹掉孤立毛刺而不改变趋势。
 
 视觉语言**不依赖颜色**——单色终端、缺色块字体的终端上同样可读：
 
 | 元素 | 表现 |
 |---|---|
-| 价格 | `·` 细点线，陡峭段补点连接 |
+| 价格 | `─│╭╮╰╯` 折线，连续实线 |
 | 成交量 | 实心方块柱，与价格曲线之间留空行 |
 | 休市 | 曲线断开，底部 `┆` 标出位置 |
 
@@ -194,18 +197,34 @@ q quit · r refresh · c chart · t period · b boss mode · l language · h hel
 所以曲线在这些位置**断开**，底部用 `┆` 标出断在哪儿：
 
 ```
-Intraday 5m  price: dot line · volume: solid bars · ┆ market closed
+ Symbol            Last      Chg%     High      Low       Volume   OpenInt   Avg      Trend 5m                 
+───────────────────────────────────────────────────────────────────────────────────────────────────────────────
+ SHFE Gold         814.50    +0.48%   821.64    807.96    336.2k   172.3k    814.42   ▆▆██▆▆▅▅▅▅▅▄▇▇▅▂▃▅▄▅▄▄▄▅ 
+ SHFE Silver       10847     +0.83%   11200     10692     1.20M    290.2k    10944                             
+ SGE Au99.99       811.99    +0.12%   818.00    806.00    504.6k   1         --                                
+ London Gold       3771.72   -1.59%   3772.07   3754.28   --       --        --                                
+ USD/CNY           6.6707    -0.06%   6.6710    6.6699    --       --        --                                
+ Gold ETF 518880   7.709     +0.71%   --        --        6.87M    --        --                                
+      Domestic vs International      
+ London Gold                 3771.72 
+ USD/CNY                     6.6707  
+ Converted CNY/g             808.91  
+ Spread CNY/g                +5.59   
+ Premium                     +0.69%  
+ Gold/Silver Ratio           75.09   
+ estimated (async sources)           
+Intraday 5m  price: line · volume: solid bars · ┆ market closed
 
-               ··                                           
-                 ·                                          
-··········       · ···            ·· · ·· ··· ·          ···
-          ····    ·   ·        ···  · ·      · ··········   
-                       · ·  · ·                             
-                       ·· ·· ·                              
+                ─╯                                          
+                 │                                          
+──────────╯      ╭────╯           ╰─────── ─────╯        ╰──
+          ╭────       ╭╯       ╰──╮             ╭────────╮  
+                       │      ╰╮                            
+                       ╭──────╮                             
                █                                            
                █  █                                         
                ██ ██   █ █                                  
-               ┆                          ┆                 
+                ┆                          ┆                
 
 Last update: 14:45:12  Refresh: 3s  Period: 5m  Chart on
 q quit · r refresh · c chart · t period · b boss mode · l language · h help

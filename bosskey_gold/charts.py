@@ -1,14 +1,17 @@
-"""终端内嵌图表：细点线价格曲线 + 实心方块成交量柱。
+"""终端内嵌图表：box-drawing 折线 + 实心方块成交量柱。
 
 不依赖 rich 的 sparkline（部分 rich 版本不自带），全部自绘。
 
-价格曲线用 `·` 点阵连成细线——方块填充（U+2580 区）会把每列涂实，
-整条线看起来像一条粗带子，走势细节被糊掉；盲文点阵（U+2800 区）虽然
-细，但点位密度过高、字形破碎，读起来像噪点。折中的 `·` 每列一个点，
-纵向插值连接，既细又能看清形态。
+价格曲线用 box-drawing 字符（`─│╭╮╰╯`）连接，和 `asciichartpy` 等成熟
+终端图表库同一套画法。三种方案都试过：
+
+- 方块填充（U+2580 区）：每列涂实，整条线像粗带子，形态被糊掉。
+- 单点 `·`：每列一个点，水平段是 `······` 虚线，根本连不成线。
+- box-drawing：水平段连续实线，升降段用四角转折，是终端里唯一能画出
+  "连续细线"的字符集。
 
 视觉语言靠**形状**区分，不靠颜色：
-- 价格：`·` 细点线
+- 价格：`─│╭╮╰╯` 折线
 - 成交量：方块柱（与价格曲线之间留出空行分隔）
 - 休市：曲线断开，底部用竖虚线标出缺口位置
 """
@@ -18,8 +21,10 @@ from rich.text import Text
 # 纵向八分之一格填充，自下而上：▁▂▃▄▅▆▇█（仅成交量柱使用）
 _BLOCKS = "▁▂▃▄▅▆▇█"
 
-# 价格曲线的点：半高句点，比 ASCII '.' 更居中、更轻
-_DOT = "·"
+# 折线字符：与 asciichartpy 同一套（终端里画折线的成熟解法）
+_LINE_H, _LINE_V = "─", "│"
+_CORNER_TOP_LEFT, _CORNER_TOP_RIGHT = "╭", "╮"
+_CORNER_BOT_LEFT, _CORNER_BOT_RIGHT = "╰", "╯"
 
 # 休市断点标记：竖虚线，与实心方块区分得开
 GAP_MARK = "┆"
@@ -71,21 +76,37 @@ def _break_columns(nbars, width, breaks):
     return cols
 
 
+def _denoise(values):
+    """3 点中值滤波，抹掉单列毛刺。
+
+    不这样做的话，密集的 1 行来回跳动会让折线退化成 `╰╯╰╯` 的碎片，
+    拐角接不上，看上去仍然是断的。中值只影响孤立尖刺，不改变趋势。
+    """
+    n = len(values)
+    if n < 3:
+        return list(values)
+    out = [values[0]]
+    for i in range(1, n - 1):
+        out.append(sorted(values[i - 1 : i + 2])[1])
+    out.append(values[-1])
+    return out
+
+
 def render_price_curve(values, width=48, height=6, style="cyan", breaks=None):
-    """细点线价格曲线，返回 rich Text。
+    """细折线价格曲线（box-drawing），返回 rich Text。
 
-    每个字符列落一个 `·`，落在该列价格对应的行上。相邻列若跨过 2 行以上，
-    中间补点把缺口连上——不补的话陡跌处会碎成互不相接的孤点，看不出是
-    一条线。只在陡峭段补，平缓段保持单点，整条线仍然是细的。
+    用 `─│╭╮╰╯` 把相邻列真正连起来：水平段是连续实线，升降段用四角转折、
+    中间补竖线。这不是自创画法，`asciichartpy` 等成熟终端图表库都是这个
+    思路——单点（`·`）在终端里永远连不成线，看上去就是一串散点。
 
-    不做整列填充、也不用方块：那样每列被涂实，曲线会变成一条粗带子。
+    纵坐标按被画区间的 min/max 归一化到 height 行。
 
-    breaks 为断点 bar 索引集合：对应列留空，表示该段休市——
+    breaks 为断点 bar 索引集合：对应列整列留空，表示该段休市——
     把停盘连成平线会被误读成"价格横盘"。
     """
     if not values:
         return Text("")
-    cols = _columns(values, width)
+    cols = _denoise(_columns(values, width))
     norm, _, _ = _normalize(cols)
     n = len(cols)
     lv = [round(v * (height - 1)) for v in norm]
@@ -96,11 +117,23 @@ def render_price_curve(values, width=48, height=6, style="cyan", breaks=None):
     for c in range(min(n, width)):
         if c in break_cols:
             continue
-        grid[height - 1 - lv[c]][c] = _DOT
-        # 跨行超过 1 才补，避免平缓段也被填实
-        if c > 0 and (c - 1) not in break_cols and abs(lv[c] - lv[c - 1]) > 1:
-            for y in range(min(lv[c], lv[c - 1]) + 1, max(lv[c], lv[c - 1])):
-                grid[height - 1 - y][c] = _DOT
+        y = lv[c]
+        if c == 0 or (c - 1) in break_cols:
+            grid[height - 1 - y][c] = _LINE_H
+            continue
+        y0, y1 = lv[c - 1], y
+        if y0 == y1:
+            grid[height - 1 - y][c] = _LINE_H
+            continue
+        # y 轴向上为增，rows 向下为增，两者相反
+        if y0 < y1:  # 上升
+            grid[height - 1 - y1][c] = _CORNER_BOT_LEFT
+            grid[height - 1 - y0][c] = _CORNER_TOP_RIGHT
+        else:  # 下降
+            grid[height - 1 - y1][c] = _CORNER_TOP_LEFT
+            grid[height - 1 - y0][c] = _CORNER_BOT_RIGHT
+        for yy in range(min(y0, y1) + 1, max(y0, y1)):
+            grid[height - 1 - yy][c] = _LINE_V
 
     text = Text()
     for row in grid:

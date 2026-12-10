@@ -1,4 +1,4 @@
-"""Tests for charts — 细点线价格曲线与方块成交量柱的渲染。"""
+"""Tests for charts — box-drawing 折线与方块成交量柱的渲染。"""
 
 from bosskey_gold import charts
 
@@ -20,16 +20,16 @@ def test_price_curve_single_point():
     assert any(ch.strip() for ch in out)
 
 
-def test_price_curve_flat_series_is_single_dot_row():
-    """全等值序列应落在同一行，每列一个点。"""
+def test_price_curve_flat_series_is_continuous_line():
+    """全等值序列应画成一整条连续横线。"""
     out = charts.render_price_curve([7.0] * 5, width=5, height=3).plain
     lines = [ln for ln in out.split("\n") if ln.strip()]
     assert len(lines) == 1, "水平线应只占一行"
-    assert lines[0] == charts._DOT * 5
+    assert lines[0] == charts._LINE_H * 5
 
 
 def test_price_curve_uses_no_block_glyphs():
-    """价格线必须是细点线，不能出现方块/柱体字符。"""
+    """价格线必须是折线字符，不能出现方块/柱体。"""
     out = charts.render_price_curve(list(range(30)), width=30, height=8).plain
     blocks = [c for c in out if 0x2580 <= ord(c) <= 0x259F]
     assert not blocks, f"不应有方块字符，实际出现 {set(blocks)}"
@@ -51,29 +51,21 @@ def test_price_curve_is_sparse_not_filled():
     assert ink / len(cells) < 0.25, f"墨迹占比过高({ink / len(cells):.1%})，看起来会像实心块"
 
 
-def test_price_curve_flat_columns_are_single_dot():
-    """平缓段每列只落一个点，不补竖线。"""
-    vals = [5.0, 5.0, 5.0, 5.0]
-    out = charts.render_price_curve(vals, width=4, height=8).plain
-    rows = out.rstrip("\n").split("\n")
-    for c in range(4):
-        marked = sum(1 for r in rows if r[c] == charts._DOT)
-        assert marked == 1, f"平缓列 {c} 有 {marked} 个点，应为 1"
+def test_price_curve_horizontal_is_continuous():
+    """水平段必须是连续实线，不能是散点——这正是折线要解决的问题。"""
+    out = charts.render_price_curve([5.0] * 12, width=12, height=4).plain
+    row = [ln for ln in out.split("\n") if ln.strip()][0]
+    assert "·" not in row, "不应再出现点字符"
+    assert row == charts._LINE_H * 12, f"应为连续横线，实际 {row!r}"
 
 
-def test_price_curve_steep_column_bridges_gap():
-    """跨行超过 1 的陡峭处才补点，避免碎成互不相接的孤点。"""
-    out = charts.render_price_curve([1.0, 9.0], width=2, height=8).plain
-    rows = out.rstrip("\n").split("\n")
-    bridged = sum(1 for r in rows if r[1] == charts._DOT)
-    assert bridged > 1, "陡峭列应补点连接"
-    # 但补的点不应铺满整列
-    assert bridged < len(rows), "不应把整列填死"
-
-
-def _ink_rows(text):
-    """返回每行是否有绘图字符（方块区）。"""
-    return [any(0x2580 <= ord(c) <= 0x259F for c in ln) for ln in text.split("\n")]
+def test_price_curve_rise_uses_corners_and_vertical():
+    """上升段：底部接 `╮`、顶部接 `╰`，中间补 `│`，拼成可读折线。"""
+    out = charts.render_price_curve([0.0, 10.0], width=2, height=6).plain
+    body = "".join(ln for ln in out.split("\n") if ln.strip())
+    for ch in (charts._CORNER_TOP_RIGHT, charts._CORNER_BOT_LEFT, charts._LINE_V):
+        assert ch in body, f"缺少折线字符 {ch}（实际 {body!r}）"
+    assert "·" not in body
 
 
 def test_price_curve_uptrend_rises():

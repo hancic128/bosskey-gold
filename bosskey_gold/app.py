@@ -302,8 +302,9 @@ def _build_chart(bars, period, tr, width=60, max_bars=60, live_price=None):
         # 与末根收盘价相同就不追加，避免同一点重画
         if last.get("c") != live_price:
             recent.append({"d": last.get("d"), "c": live_price, "v": 0.0})
-    # 缺口索引要相对 recent 计算（bar_gaps 返回的是传入列表内的索引）
-    breaks = {i for i, _ in data.bar_gaps(recent)}
+    # bar_gaps 的索引 i 表示 bars[i] 与 bars[i+1] 之间断开；断口画在
+    # 缺口后的第一根（i+1），别遮住缺口前最后一根有效数据
+    breaks = {i + 1 for i, _ in data.bar_gaps(recent)}
     chart = charts.render_chart(recent, width=width, breaks=breaks, gap_marker=tr("gap_marker"))
     head = Text()
     head.append(tr("chart_title", period=period), style="bold cyan")
