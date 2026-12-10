@@ -387,3 +387,95 @@ def test_help_hint_drops_chart_key():
     hint = _tr("en")("help_hint")
     assert "c chart" not in hint
     assert "q quit" in hint
+
+
+# ── 走势列宽度随终端自适应 ──────────────────────────────
+
+
+def _spark_cell_width(tb):
+    """量渲染后首行里走势那一截的字符数（Rich 的 Row 不暴露 cells）。"""
+    console = Console(width=10000, no_color=True)
+    with console.capture() as cap:
+        console.print(tb)
+    lines = [ln for ln in cap.get().split("\n") if ln.strip()]
+    header, first = lines[0], lines[2]
+    # 走势列从表头 "Trend" 的位置开始，一直延伸到行尾
+    idx = header.index("Trend")
+    return len(first[idx:].rstrip())
+
+
+def _tb_with_spark(width):
+    bars = [1.0 + i * 0.1 for i in range(300)]
+    return app._build_quote_table(
+        _sample_quotes(),
+        sym.enabled_symbols(),
+        _tr("en"),
+        True,
+        {"shfe_au": bars},
+        width,
+        period=5,
+    )
+
+
+def test_spark_widens_with_terminal():
+    """终端越宽走势列越长——宽屏下不该仍只画 22 个字符。"""
+    narrow = _spark_cell_width(_tb_with_spark(120))
+    wide = _spark_cell_width(_tb_with_spark(160))
+    assert wide > narrow >= 22
+
+
+def test_spark_width_capped():
+    """走势列有上限，避免宽屏下把整屏都占成走势图。"""
+    assert _spark_cell_width(_tb_with_spark(400)) <= app._MAX_SPARK
+
+
+def test_spark_widening_does_not_truncate_other_columns():
+    """加宽走势列不得把别的列挤成省略号。"""
+    tb = _tb_with_spark(160)
+    console = Console(width=10000, no_color=True)
+    with console.capture() as cap:
+        console.print(tb)
+    out = cap.get()
+    assert "…" not in out
+    assert "OpenInt" in out
+
+
+# ── 日线档（30 日趋势） ─────────────────────────────────
+
+
+def test_period_cycle_includes_daily_and_wraps():
+    """t 键循环末尾接 30 日档，再回到 5m。"""
+    assert app._next_period(60) == 0
+    assert app._next_period(0) == 5
+    assert app._next_period(5) == 15
+
+
+def test_daily_period_label():
+    assert app._period_label(0) == "30d"
+    assert app._period_label(15) == "15m"
+
+
+def test_trend_header_shows_daily_label():
+    """日线档表头写 Trend 30d，不能写成 0m。"""
+    tb = app._build_quote_table({}, [], _tr("en"), True, {"shfe_au": [1.0, 2.0]}, 200, period=0)
+    assert "Trend 30d" in [str(c.header) for c in tb.columns]
+
+
+def test_status_shows_daily_label():
+    out = app._build_status({}, False, "12:00:00", _tr("en"), period=0).plain
+    assert "Period: 30d" in out
+
+
+def test_daily_view_uses_only_30_days():
+    """日线档只用最近 30 个交易日，不把整段历史压进来。"""
+    daily = [{"c": float(100 + i)} for i in range(500)]
+    view = app._build_view(
+        _sample_quotes(), sym.enabled_symbols(), daily, 0, _tr("en"), False, "12:00:00", width=160
+    )
+    console = Console(width=10000, no_color=True)
+    with console.capture() as cap:
+        console.print(view)
+    lines = [ln for ln in cap.get().split("\n") if ln.strip()]
+    row = next(ln for ln in lines if "SHFE Gold" in ln)
+    # 30 个点最多画 30 个字符，不该把整段 500 天压进来
+    assert len(row.split()[-1]) <= 30

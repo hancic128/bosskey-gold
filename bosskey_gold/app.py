@@ -11,6 +11,7 @@ import termios
 from datetime import datetime, timedelta
 
 from rich.box import SIMPLE_HEAD
+from rich.cells import cell_len
 from rich.console import Group
 from rich.live import Live
 from rich.table import Table
@@ -126,6 +127,47 @@ def _price_style(v):
 # ── 行情表格 ────────────────────────────────────────────
 
 
+# 走势列最大宽度：再宽也不会多出信息（单日中还能分辨的起伏到这儿就饱和了）
+_MAX_SPARK = 80
+
+# K 线周期循环。0 是特殊档：日线，走势覆盖最近 30 个交易日。
+# 只列新浪 FewMin 接口支持的档位——塞进 10/20 这类值只会拿到空响应。
+_PERIODS = (5, 15, 30, 60, 0)
+_DAILY_DAYS = 30
+
+
+def _next_period(period):
+    """t 键的周期循环：分钟周期逐个递进，末了接 30 日档再回到 5m。"""
+    try:
+        return _PERIODS[(_PERIODS.index(period) + 1) % len(_PERIODS)]
+    except ValueError:
+        return 5
+
+
+def _period_label(period):
+    """状态栏与表头用的周期标签。0 表示日线。"""
+    return f"{_DAILY_DAYS}d" if period == 0 else f"{period}m"
+
+
+def _natural_width(contents, tr, period=5):
+    """量一组列在"不压缩"时的实际占宽（含列间 padding）。
+
+    contents 是 {列名: [该列所有单元格文本]}。取表头与各单元格里最宽的
+    那个——Rich 最终也按内容定列宽，这样才能算出真实余量。
+
+    不用"超宽 Console 渲染一次"的办法：Rich 会把表格拉伸到 console
+    宽度，量出来的永远是 console 宽度，而非内容宽度。
+    """
+    total = 0
+    for key, cells in contents.items():
+        label = tr(key)
+        if key == "col_spark":
+            label = f"{label} {_period_label(period)}"
+        widest = max([cell_len(label)] + [cell_len(c) for c in cells])
+        total += widest + 2  # 左右各 1 空格 padding
+    return total + 2 * (len(contents) - 1)  # 列间隔
+
+
 def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=None, period=5):
     """行情表：按 order 中的标的顺序渲染。
 
@@ -146,17 +188,54 @@ def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=
         ("col_vol", 9, False),
         ("col_oi", 9, False),
         ("col_avg", 9, False),
+        # 走势列宽度按终端余量动态分配（见下方 _spark_width），22 是最小值
         ("col_spark", 22, False),
     ]
 
+    # 先把每行每列要显示的文本算出来：列宽要按真实内容定，而内容
+    # 依赖行情数据，所以必须先渲染再建表。
+    def cell(q, getter, fmt, style=None):
+        if q is None:
+            return Text("--")
+        return Text(fmt(getter(q)), style=style)
+
+    rows = []
+    for sym_ in order:
+        q = quotes.get(sym_.sina)
+        style = _price_style(q.get("change_pct")) if colorize and q else None
+        rows.append(
+            {
+                "col_symbol": Text(sym_.name, style=style),
+                "col_price": cell(
+                    q, lambda x: x.get("price"), lambda v: _fmt_num(v, sym_.decimals), style
+                ),
+                "col_chg_pct": cell(
+                    q,
+                    lambda x: x.get("change_pct"),
+                    lambda v: _fmt_num(v, 2, sign=True) + "%",
+                    style,
+                ),
+                "col_high": cell(
+                    q, lambda x: x.get("high"), lambda v: _fmt_num(v, sym_.decimals), style
+                ),
+                "col_low": cell(
+                    q, lambda x: x.get("low"), lambda v: _fmt_num(v, sym_.decimals), style
+                ),
+                "col_vol": cell(q, lambda x: x.get("volume"), _fmt_compact, style),
+                "col_oi": cell(q, lambda x: x.get("open_interest"), _fmt_compact, style),
+                "col_avg": cell(
+                    q, lambda x: x.get("avg_price"), lambda v: _fmt_num(v, sym_.decimals), style
+                ),
+            }
+        )
+
+    spark_width = 22
     if width:
-        # 估算所需宽度（含列间 padding 与边框），逐列裁剪到能放下
         keep = list(columns)
         while keep:
             need = sum(c[1] for c in keep) + 2 * (len(keep) - 1)
             if need <= width:
                 break
-            # 移除最右边的可选列
             for i in range(len(keep) - 1, -1, -1):
                 if not keep[i][2]:
                     del keep[i]
@@ -164,6 +243,13 @@ def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=
             else:
                 break
         columns = keep
+        # 余量给走势列：按其余列的**真实内容宽度**算，估算值普遍虚高。
+        if any(k == "col_spark" for k, _, _ in columns):
+            contents = {
+                c[0]: [str(r[c[0]].plain) for r in rows] for c in columns if c[0] != "col_spark"
+            }
+            base = _natural_width(contents, tr, period)
+            spark_width = max(22, min(_MAX_SPARK, width - base - 2))
 
     table = Table(
         box=SIMPLE_HEAD,
@@ -177,47 +263,24 @@ def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=
         label = tr(key)
         if key == "col_spark":
             # 走势列注明级别，否则看不出是分钟级还是日级
-            label = f"{label} {period}m"
+            label = f"{label} {_period_label(period)}"
+
         col = Text(label)
         if is_primary:
             table.add_column(col, no_wrap=True, overflow="ellipsis")
+        elif key == "col_spark":
+            # 走势是定长字符画，宽度要跟自己算出来的一致，否则会被截断
+            table.add_column(col, no_wrap=True, width=spark_width)
         else:
             table.add_column(col, no_wrap=True)
 
-    def cell(q, getter, fmt, style=None):
-        if q is None:
-            return Text("--")
-        return Text(fmt(getter(q)), style=style)
-
-    for s in order:
-        q = quotes.get(s.sina)
-        style = _price_style(q.get("change_pct")) if colorize and q else None
+    for sym_, row in zip(order, rows):
         spark = ""
-        if spark_data and s.key in spark_data:
-            spark = charts.sparkline(spark_data[s.key])
-
-        values = {
-            "col_symbol": lambda: Text(s.name, style=style),
-            "col_price": lambda: cell(
-                q, lambda x: x.get("price"), lambda v: _fmt_num(v, s.decimals), style
-            ),
-            "col_chg_pct": lambda: cell(
-                q, lambda x: x.get("change_pct"), lambda v: _fmt_num(v, 2, sign=True) + "%", style
-            ),
-            "col_high": lambda: cell(
-                q, lambda x: x.get("high"), lambda v: _fmt_num(v, s.decimals), style
-            ),
-            "col_low": lambda: cell(
-                q, lambda x: x.get("low"), lambda v: _fmt_num(v, s.decimals), style
-            ),
-            "col_vol": lambda: cell(q, lambda x: x.get("volume"), _fmt_compact, style),
-            "col_oi": lambda: cell(q, lambda x: x.get("open_interest"), _fmt_compact, style),
-            "col_avg": lambda: cell(
-                q, lambda x: x.get("avg_price"), lambda v: _fmt_num(v, s.decimals), style
-            ),
-            "col_spark": lambda: Text(spark, style="bright_black" if spark else None),
-        }
-        table.add_row(*[values[key]() for key, _, _ in columns])
+        if spark_data and sym_.key in spark_data:
+            spark = charts.sparkline(spark_data[sym_.key], width=spark_width)
+        cells = dict(row)
+        cells["col_spark"] = Text(spark, style="bright_black" if spark else None)
+        table.add_row(*[cells[key] for key, _, _ in columns])
     return table
 
 
@@ -307,7 +370,7 @@ def _build_status(
     text.append("  ")
     text.append(tr("refresh") + f" {interval}s", style="bright_black")
     text.append("  ")
-    text.append(f"{tr('chart_period')}: {period}m", style="bright_black")
+    text.append(f"{tr('chart_period')}: {_period_label(period)}", style="bright_black")
     return text
 
 
@@ -360,7 +423,10 @@ def main_loop(cfg, lang_code=None):
         启动那一刻——行情在跳，曲线不动。
         """
         nonlocal bars
-        fetched = data.fetch_kline(main_symbol.sina, period=kline_period)
+        if kline_period == 0:
+            fetched = data.fetch_kline(main_symbol.sina, kind="Daily")
+        else:
+            fetched = data.fetch_kline(main_symbol.sina, period=kline_period)
         if fetched is None:
             # 请求失败时保留上一份数据，避免图表整段消失
             bars = kline_cache.get(kline_period) or []
@@ -403,8 +469,8 @@ def main_loop(cfg, lang_code=None):
                     boss_mode = not boss_mode
                     if boss_mode:
                         boss.reset()
-                if key == "t":  # 切换 K 线周期
-                    period = 5 if period == 60 else period + 5
+                if key == "t":  # 切换 K 线周期（分钟档逐个递进，末尾是 30 日）
+                    period = _next_period(period)
                     kline_period = period
                     _load_bars()
                 if key == "l":  # 中英切换（会话内，不持久化）
@@ -491,10 +557,23 @@ def _build_view(
 ):
     """组装整屏视图。"""
     # 迷你走势：覆盖最近约一个交易日的 K 线，太短看不出日内形态。
-    # 5 分钟线一天约 100 根（含夜盘），取 100 根；其他周期按比例放宽。
+    # 5 分钟线一天约 100 根（含夜盘）；其他周期按同等的"一日跨度"折算，
+    # 但至少取 24 根，否则 60m 周期只剩 8 根，画出来就是几根竖条。
+    #
+    # 采样粒度跟着走势列宽度走：每列平均压 3 根，一根一列必然锯齿，
+    # 压太多又会把日内起伏抹平。走势列宽约等于终端宽度减去其余列的
+    # 常见占宽（约 95 列），估小无害——列比数据多时是重复填充，列比
+    # 数据少才会截断。
     spark_data = None
     if bars:
-        span = max(24, min(len(bars), round(480 / max(period, 1))))
+        if period == 0:
+            # 日线档：最近 30 个交易日，不做分钟级的"一日跨度"换算
+            span = min(len(bars), _DAILY_DAYS)
+        else:
+            cols = max(12, (width or 100) - 95)
+            want = cols * 3
+            day_span = round(480 / max(period, 1))
+            span = max(24, min(len(bars), max(day_span, want)))
         spark_data = {"shfe_au": [b["c"] for b in bars[-span:] if b.get("c") is not None]}
     parts = [_build_quote_table(quotes, order, tr, colorize, spark_data, width, period)]
     parts.append(_build_premium(quotes, tr, colorize))
