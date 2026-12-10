@@ -56,3 +56,17 @@
 - 坑：无 K 线源的标的（SGE Au99.99）必须用 SparkLoader(eligible=...) 排除，
   否则永远留在 pending，格子永久显示 …（比空白更像卡死）。判定用 data.has_kline_source()。
 - 测试 _wait 必须等「有数据且 not loading」，不能只看 has(period)——并发下数据逐个到达。
+
+## 发布到 GitHub（2026-12）
+- 真实托管账号是 **hancic128**（= Hancic）。原 pyproject/README 写的
+  `Angryshark128` 不存在（API 404），已修正为 hancic128。
+- 目标仓库 `hancic128/bosskey-gold` 尚未创建。
+- 推送阻塞点在 token 的 scope，不在代码：
+  - classic `ghp_`（repo, write:packages）推含 `.github/workflows/` 的提交会被拒：
+    "refusing to allow a Personal Access Token to create or update workflow ...
+    without `workflow` scope"。需补 `workflow` scope。
+  - fine-grained `github_pat_` 对该仓库返回 403 "Write access to repository not granted"，
+    需在 token 设置里显式授予该仓库 Contents: Read and write。
+  - 删除仓库另需 `delete_repo` scope。
+- 验证手法：建一个私有临时库试推，比反复猜 scope 快。推完记得 `git remote remove`，
+  不要把带 token 的 URL 留在 .git/config。
