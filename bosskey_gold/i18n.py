@@ -41,13 +41,12 @@ _T = {
     # 图表
     "chart_title": ("Intraday {period}m", "分时 {period}分钟"),
     "chart_legend": (
-        "price: braille curve · volume: solid bars",
-        "价格：盲文曲线 · 成交量：实心柱",
+        "price: block curve · volume: solid bars · ┆ market closed",
+        "价格：方块曲线 · 成交量：实心柱 · ┆ 休市断开",
     ),
     "chart_period": ("Period", "周期"),
     # 休市断点标记（图表底部的断续提示）
     "gap_marker": ("┆", "┆"),
-    "chart_gaps": ("{n} session gap(s)", "{n} 处休市断开"),
     # 状态栏
     "offline": ("[Offline]", "[离线]"),
     "after_hours": ("[Closed]", "[休市]"),

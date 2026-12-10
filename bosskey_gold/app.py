@@ -126,25 +126,27 @@ def _price_style(v):
 # ── 行情表格 ────────────────────────────────────────────
 
 
-def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=None):
+def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=None, period=5):
     """行情表：按 order 中的标的顺序渲染。
 
     列按终端宽度自适应：窄屏时从右往左依次隐藏次要列（迷你走势 → 均价 →
     持仓量 → 成交量），保证「标的名 + 最新价 + 涨跌幅」始终可见。标名列
     禁止折行——否则 "SHFE Gold" 会被拆成两行，扫视时极易看错行。
+
+    period 为该走势列的 K 线周期，写进表头（Trend 5m），避免看不出级别。
     """
     # 列优先级：靠前的更重要，窄屏时从末尾裁剪。
     # 估算宽度含每列的左右 padding（各 1 空格）。
     columns = [
-        ("col_symbol", 16, True),
-        ("col_price", 11, True),
-        ("col_chg_pct", 10, True),
-        ("col_high", 11, True),
-        ("col_low", 11, True),
-        ("col_vol", 11, False),
-        ("col_oi", 11, False),
-        ("col_avg", 10, False),
-        ("col_spark", 26, False),
+        ("col_symbol", 15, True),
+        ("col_price", 10, True),
+        ("col_chg_pct", 9, True),
+        ("col_high", 10, True),
+        ("col_low", 10, True),
+        ("col_vol", 9, False),
+        ("col_oi", 9, False),
+        ("col_avg", 9, False),
+        ("col_spark", 22, False),
     ]
 
     if width:
@@ -172,7 +174,11 @@ def _build_quote_table(quotes, order, tr, colorize=True, spark_data=None, width=
         padding=(0, 1),
     )
     for key, _, is_primary in columns:
-        col = Text(tr(key))
+        label = tr(key)
+        if key == "col_spark":
+            # 走势列注明级别，否则看不出是分钟级还是日级
+            label = f"{label} {period}m"
+        col = Text(label)
         if is_primary:
             table.add_column(col, no_wrap=True, overflow="ellipsis")
         else:
@@ -303,9 +309,6 @@ def _build_chart(bars, period, tr, width=60, max_bars=60, live_price=None):
     head.append(tr("chart_title", period=period), style="bold cyan")
     head.append("  ")
     head.append(tr("chart_legend"), style="bright_black")
-    if breaks:
-        head.append("  ")
-        head.append(tr("chart_gaps", n=len(breaks)), style="yellow")
     head.append("\n")
     return Group(head, chart)
 
@@ -373,7 +376,7 @@ def main_loop(cfg, lang_code=None):
 
     boss = BossGenerator()
     boss_mode = False
-    show_help = False
+    show_help = True
 
     # 首次拉取
     initial = data.fetch([s.sina for s in order])
@@ -522,18 +525,20 @@ def _build_view(
     ts,
     colorize=True,
     chart_on=True,
-    show_help=False,
+    show_help=True,
     interval=3,
     width=None,
     closed=False,
     boss_mode=False,
 ):
     """组装整屏视图。"""
-    # 迷你走势：取 K 线末尾若干根的收盘价
+    # 迷你走势：覆盖最近约一个交易日的 K 线，太短看不出日内形态。
+    # 5 分钟线一天约 100 根（含夜盘），取 100 根；其他周期按比例放宽。
     spark_data = None
     if bars:
-        spark_data = {"shfe_au": [b["c"] for b in bars[-24:] if b.get("c") is not None]}
-    parts = [_build_quote_table(quotes, order, tr, colorize, spark_data, width)]
+        span = max(24, min(len(bars), round(480 / max(period, 1))))
+        spark_data = {"shfe_au": [b["c"] for b in bars[-span:] if b.get("c") is not None]}
+    parts = [_build_quote_table(quotes, order, tr, colorize, spark_data, width, period)]
     parts.append(_build_premium(quotes, tr, colorize))
     if chart_on and bars:
         main_quote = quotes.get("nf_AU0") if quotes else None

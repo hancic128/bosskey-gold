@@ -1,30 +1,24 @@
-"""终端内嵌图表：盲文点阵价格曲线 + 实心方块成交量柱。
+"""终端内嵌图表：方块阶梯曲线 + 实心方块成交量柱。
 
 不依赖 rich 的 sparkline（部分 rich 版本不自带），全部自绘。
 
-视觉语言刻意区分，使单色终端下也能分辨：
-- 价格：盲文点阵曲线（稀疏圆点勾勒出的细线）
-- 成交量：实心方块柱（``▁▂▃▄▅▆▇█``，越粗表示成交量越大）
+刻意不用盲文点阵（U+2800 区）：盲文字形只覆盖每个字符格内 2×4 个点位，
+渲染出来是一串稀疏的点，肉眼不像"线"。方块字符（U+2580 区）自带完整的
+半格与八分之一格填充，纵向连续、边缘平齐，才是终端里画曲线该用的东西。
 
-两者不依赖颜色即可区分，满足「不只靠颜色传达信息」的要求。
+视觉语言靠**形状**区分，不靠颜色：
+- 价格：方块阶梯曲线（实心，自底部向上填充）
+- 成交量：方块柱（与价格曲线之间留出空行分隔）
+- 休市：曲线断开，底部用竖虚线标出缺口位置
 """
 
 from rich.text import Text
 
-# 盲文位图：每个字符格含 2 列 × 4 行点，坐标 (列, 行) -> 位掩码
-_BRAILLE_BITS = {
-    (0, 0): 0x01,
-    (1, 0): 0x08,
-    (0, 1): 0x02,
-    (1, 1): 0x10,
-    (0, 2): 0x04,
-    (1, 2): 0x20,
-    (0, 3): 0x40,
-    (1, 3): 0x80,
-}
-
-# 成交量柱的 8 级高度
+# 纵向八分之一格填充，自下而上：▁▂▃▄▅▆▇█
 _BLOCKS = "▁▂▃▄▅▆▇█"
+
+# 休市断点标记：竖虚线，与实心方块区分得开
+GAP_MARK = "┆"
 
 
 def _normalize(values):
@@ -38,74 +32,72 @@ def _normalize(values):
     return [(v - lo) / span for v in values], lo, hi
 
 
-def _price_points(values, canvas_w, canvas_h):
-    """把价格序列映射成画布像素坐标 [(x, y), ...]，y 轴向上为 0。"""
-    norm, _, _ = _normalize(values)
-    n = len(norm)
+def _columns(values, width):
+    """把数值序列压成 width 列，每列取该段的中位值。
+
+    取中位而非最大值：价格曲线反映的是"这一段的水平"，最大值会被单根
+    尖刺带偏，看起来像突然拉高。成交量那边反过来取峰值——尖峰不该被抹平。
+    """
+    n = len(values)
     if n == 0:
         return []
-    if n == 1:
-        return [(0, canvas_h // 2)]
-    pts = []
-    for i, v in enumerate(norm):
-        x = round(i * (canvas_w - 1) / (n - 1))
-        y = round((1.0 - v) * (canvas_h - 1))
-        pts.append((x, y))
-    return pts
+    if n <= width:
+        return list(values)
+    out = []
+    for i in range(width):
+        start = round(i * n / width)
+        end = round((i + 1) * n / width)
+        seg = values[start:end] if end > start else [values[start]]
+        s = sorted(seg)
+        out.append(s[len(s) // 2])
+    return out
 
 
-def _draw_line(canvas, canvas_w, canvas_h, p0, p1):
-    """在画布上填充两点之间的线段（按主轴步进，保证连通）。"""
-    x0, y0 = p0
-    x1, y1 = p1
-    dx = abs(x1 - x0)
-    dy = abs(y1 - y0)
-    steps = max(dx, dy)
-    if steps == 0:
-        canvas[y0][x0] = True
-        return
-    for i in range(steps + 1):
-        x = round(x0 + (x1 - x0) * i / steps)
-        y = round(y0 + (y1 - y0) * i / steps)
-        if 0 <= x < canvas_w and 0 <= y < canvas_h:
-            canvas[y][x] = True
+def _break_columns(nbars, width, breaks):
+    """把 bar 索引上的断点换算成字符列索引。"""
+    cols = set()
+    if not breaks or nbars <= 1:
+        return cols
+    for idx in breaks:
+        cols.add(min(width - 1, round(idx * (width - 1) / (nbars - 1))))
+    return cols
 
 
-def render_price_curve(values, width=48, height=5, style="cyan", breaks=None):
-    """盲文点阵价格曲线，返回 rich Text。
+def render_price_curve(values, width=48, height=6, style="cyan", breaks=None):
+    """方块曲线（细线，非实心填充），返回 rich Text。
 
-    width/height 以字符为单位，实际像素为 2*width × 4*height。
-    breaks 为断点索引集合：这些位置两侧不连线，用来表示休市间隔——
-    连起来会被误读成"价格横盘"。x 方向始终等距，保证走势形态可读。
+    用半格方块（▄ 与 █）把相邻两列的纵向区间连起来，得到连续、边缘平齐
+    的细线。不用整列填充：从底填到顶会让价格波动全挤在顶部，看起来像
+    一堵实心墙，形态反而丢失。
+    breaks 为断点 bar 索引集合：对应列留空，表示该段休市——
+    把停盘连成平线会被误读成"价格横盘"。
     """
     if not values:
         return Text("")
-    canvas_w, canvas_h = width * 2, height * 4
-    canvas = [[False] * canvas_w for _ in range(canvas_h)]
+    cols = _columns(values, width)
+    norm, _, _ = _normalize(cols)
+    n = len(cols)
+    units = height * 2  # 纵向可用的半格总数
+    lv = [round(v * (units - 1)) for v in norm]
+    break_cols = _break_columns(n, width, breaks)
 
-    pts = _price_points(values, canvas_w, canvas_h)
-
-    breaks = breaks or set()
-    for i in range(len(pts) - 1):
-        if i in breaks:
+    grid = [[" "] * width for _ in range(height)]
+    for c in range(min(n, width)):
+        if c in break_cols:
             continue
-        _draw_line(canvas, canvas_w, canvas_h, pts[i], pts[i + 1])
-    for x, y in pts:
-        if 0 <= x < canvas_w and 0 <= y < canvas_h:
-            canvas[y][x] = True
+        # 与左邻值之间的垂直区间也要填上，否则陡峭处会断成散点
+        prev = lv[c - 1] if c > 0 else lv[c]
+        lo, hi = min(prev, lv[c]), max(prev, lv[c])
+        for r in range(height):
+            u0 = (height - 1 - r) * 2  # 本行底边对应的半格
+            if u0 + 1 >= lo and u0 <= hi:
+                grid[r][c] = _BLOCKS[-1]
+        top = height - 1 - lv[c] // 2
+        grid[top][c] = "▄" if lv[c] % 2 == 0 else _BLOCKS[-1]
 
     text = Text()
-    for row in range(height):
-        line = Text()
-        for col in range(width):
-            px = col * 2
-            bits = 0
-            for sub_col in (0, 1):
-                for sub_row in range(4):
-                    if canvas[row * 4 + sub_row][px + sub_col]:
-                        bits |= _BRAILLE_BITS[(sub_col, sub_row)]
-            line.append(chr(0x2800 + bits) if bits else " ")
-        text.append(line)
+    for row in grid:
+        text.append("".join(row), style=style)
         text.append("\n")
     return text
 
@@ -120,7 +112,6 @@ def render_volume_bars(values, width=48, height=3, style="bright_black"):
         return Text("\n".join(" " * width for _ in range(height)) + "\n")
     norm, _, _ = _normalize(values)
     n = len(values)
-    # 每个字符列对应一段数据，取该段内最大值作为柱高（峰值不漏）
     buckets = []
     for col in range(width):
         start = round(col * n / width)
@@ -134,7 +125,6 @@ def render_volume_bars(values, width=48, height=3, style="bright_black"):
         threshold = (height - row) / height
         for b in buckets:
             if b >= threshold:
-                # 同一柱内按比例选块字符，形成渐变高度
                 frac = min(1.0, max(0.0, (b - (height - row - 1) / height) * height))
                 idx = min(len(_BLOCKS) - 1, max(0, round(frac * (len(_BLOCKS) - 1))))
                 line.append(_BLOCKS[idx], style=style)
@@ -148,7 +138,7 @@ def render_volume_bars(values, width=48, height=3, style="bright_black"):
 def render_chart(
     bars,
     width=48,
-    price_height=5,
+    price_height=6,
     volume_height=3,
     price_style="cyan",
     volume_style="bright_black",
@@ -158,7 +148,7 @@ def render_chart(
     """组合图表：价格曲线 + 成交量柱，纵向拼接为一段文本。
 
     bars 需按时间升序，字段与 data.fetch_kline 一致（c 为收盘价、v 为成交量）。
-    breaks 休市间隔的 bar 索引集合，这些位置不连线。
+    breaks 休市间隔的 bar 索引集合，这些列不画、不连线。
     gap_marker 断点处绘制的标记字符；给出时在底部追加一条标记带。
     """
     if not bars:

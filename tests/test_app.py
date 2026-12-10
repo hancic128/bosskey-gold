@@ -2,6 +2,8 @@
 
 from datetime import datetime
 
+from rich.console import Console
+
 from bosskey_gold import app
 from bosskey_gold import symbols as sym
 from bosskey_gold.i18n import lang
@@ -388,3 +390,43 @@ def test_boss_render_english_without_translator():
     out = BossGenerator().render()
     assert "docker build" in out
     assert "Running time" in out
+
+
+# ── 走势列级别标注 / 帮助默认显示 / 图例说明 ─────────────
+
+
+def test_trend_column_header_shows_period():
+    """走势列必须写明级别，否则看不出是分钟级还是日级。"""
+    tb = app._build_quote_table({}, [], _tr("en"), True, {"shfe_au": [1.0, 2.0]}, 200, period=15)
+    headers = [str(c.header) for c in tb.columns]
+    assert "Trend 15m" in headers
+
+
+def test_trend_column_omitted_when_narrow():
+    """窄屏优先保留价格列，走势列被裁掉。"""
+    tb = app._build_quote_table({}, [], _tr("en"), True, {"shfe_au": [1.0]}, 80, period=5)
+    headers = [str(c.header) for c in tb.columns]
+    assert not any("Trend" in h for h in headers)
+
+
+def test_view_includes_help_by_default():
+    view = app._build_view({}, [], [], 5, _tr("en"), False, "12:00:00", width=100)
+    console = Console(width=100, no_color=True)
+    with console.capture() as cap:
+        console.print(view)
+    assert "q quit" in cap.get()
+
+
+def test_help_can_be_hidden():
+    view = app._build_view({}, [], [], 5, _tr("en"), False, "12:00:00", width=100, show_help=False)
+    console = Console(width=100, no_color=True)
+    with console.capture() as cap:
+        console.print(view)
+    assert "q quit" not in cap.get()
+
+
+def test_chart_legend_explains_gap_mark():
+    """底部的 ┆ 是休市标记，图例里必须说明，否则读者猜不到。"""
+    legend = _tr("en")("chart_legend")
+    assert "┆" in legend
+    assert "closed" in legend.lower()

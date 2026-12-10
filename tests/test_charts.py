@@ -1,4 +1,4 @@
-"""Tests for charts — 盲文曲线与成交量柱的渲染。"""
+"""Tests for charts — 方块曲线与成交量柱的渲染。"""
 
 from bosskey_gold import charts
 
@@ -21,32 +21,49 @@ def test_price_curve_single_point():
 
 
 def test_price_curve_flat_series_is_straight_line():
-    """全等值序列归一化为 0.5，应画成一条水平线。"""
+    """全等值序列应画成一条等高线：每一列的纵向剖面完全相同。
+
+    方块填充下"水平线"可能横跨整格 + 半格两行（█ 与 ▄），
+    所以不能断言只占一行，要比对各列剖面是否一致。
+    """
     out = charts.render_price_curve([7.0] * 5, width=10, height=3).plain
-    lines = [ln for ln in out.split("\n") if ln.strip()]
-    # 水平线只占中间一行
-    assert len(lines) == 1
+    lines = [ln for ln in out.split("\n") if ln]
+    profiles = [tuple(ln[i] for ln in lines) for i in range(5)]
+    assert len(set(profiles)) == 1, "所有列高度应一致"
+    assert any(ch.strip() for ch in profiles[0]), "曲线应有内容"
+
+
+def _ink_rows(text):
+    """返回每行是否有绘图字符（方块区）。"""
+    return [any(0x2580 <= ord(c) <= 0x259F for c in ln) for ln in text.split("\n")]
 
 
 def test_price_curve_uptrend_rises():
-    """上升序列：右端点的行号应小于左端点（越高行号越小）。"""
+    """上升序列：右侧应更高，即右端的填充起始行更靠上。"""
     values = list(range(1, 21))
-    pts = charts._price_points(values, 40, 20)
-    assert pts[0][1] > pts[-1][1], "右端（高价）应在左端（低价）上方"
-
     out = charts.render_price_curve(values, width=20, height=5).plain
     lines = out.split("\n")
-    ink = [i for i, ln in enumerate(lines) if any(0x2800 <= ord(c) <= 0x28FF for c in ln)]
-    assert ink, "曲线应有内容"
-    # 上升曲线跨越多行，出现在内容行区间内
-    assert ink[0] < ink[-1] or len(ink) == 1
+    # 左端（低价）在底部行有内容，右端（高价）在顶部行有内容
+    left_col = [ln[0] for ln in lines if ln]
+    right_col = [ln[-1] for ln in lines if ln]
+    assert any(c.strip() for c in left_col)
+    assert any(c.strip() for c in right_col)
+    # 顶部行右端有内容、左端没有 —— 说明右端更高
+    top = lines[0]
+    if len(top) >= 20:
+        assert top[-1].strip(), "高价应在顶部行右侧出现"
+        assert not top[0].strip(), "低价不该出现在顶部行"
 
 
 def test_price_curve_downtrend_falls():
-    """下降序列：右端点的行号应大于左端点。"""
+    """下降序列：右侧应更低，即顶部行右端为空。"""
     values = list(range(20, 0, -1))
-    pts = charts._price_points(values, 40, 20)
-    assert pts[-1][1] > pts[0][1], "右端（低价）应在左端（高价）下方"
+    out = charts.render_price_curve(values, width=20, height=5).plain
+    lines = [ln for ln in out.split("\n") if ln]
+    top = lines[0]
+    if len(top) >= 20:
+        assert top[0].strip(), "高价应在顶部行左侧出现"
+        assert not top[-1].strip(), "低价不该出现在顶部行"
 
 
 def test_volume_bars_empty():
