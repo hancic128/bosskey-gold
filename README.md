@@ -26,12 +26,23 @@ Step 5/17 : WORKDIR /app
 ## 安装
 
 ```bash
-git clone https://github.com/hancic128/bosskey-gold
-cd bosskey-gold
-pip install -e .
+pip install bosskey-gold
 ```
 
-需要 Python 3.10+。
+需要 Python 3.10+。装完直接跑：
+
+```bash
+bosskey-gold          # 启动盯盘界面
+bosskey-gold list     # 列出全部标的
+```
+
+### 从源码安装（开发用）
+
+```bash
+git clone https://github.com/hancic128/bosskey-gold
+cd bosskey-gold
+pip install -e ".[dev]"
+```
 
 ### 安装报 `No module named 'json'` 怎么办
 

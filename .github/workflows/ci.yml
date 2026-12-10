@@ -1,9 +1,9 @@
 name: CI
 
+# 仅手动触发（Actions 额度纪律：禁止 push / PR 自动跑）。
+# 发布走 publish.yml，由 release published 触发。
 on:
-  push:
-    branches: [master, main]
-  pull_request:
+  workflow_dispatch:
 
 jobs:
   test:

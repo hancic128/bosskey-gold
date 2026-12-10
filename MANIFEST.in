@@ -1,0 +1,6 @@
+include README.md
+include LICENSE
+recursive-include tests *.py
+prune .github
+prune .openhands
+global-exclude __pycache__ *.py[cod] .DS_Store
