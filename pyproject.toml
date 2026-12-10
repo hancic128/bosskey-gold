@@ -30,8 +30,8 @@ dependencies = [
 ]
 
 [project.urls]
-Homepage = "https://github.com/Angryshark128/bosskey-gold"
-Repository = "https://github.com/Angryshark128/bosskey-gold"
+Homepage = "https://github.com/hancic128/bosskey-gold"
+Repository = "https://github.com/hancic128/bosskey-gold"
 
 [project.scripts]
 bosskey-gold = "bosskey_gold.__main__:main"

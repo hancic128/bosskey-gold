@@ -26,7 +26,7 @@ Step 5/17 : WORKDIR /app
 ## 安装
 
 ```bash
-git clone https://github.com/Angryshark128/bosskey-gold
+git clone https://github.com/hancic128/bosskey-gold
 cd bosskey-gold
 pip install -e .
 ```
