@@ -33,18 +33,65 @@ pip install -e .
 
 需要 Python 3.10+。
 
+### 安装报 `No module named 'json'` 怎么办
+
+极少数环境下 `pip install -e .` 会失败，输出长这样：
+
+```
+Error processing line 1 of .../__editable__.bosskey_gold-0.1.0.pth
+Error in sitecustomize; set PYTHONVERBOSE for traceback:
+ModuleNotFoundError: No module named 'traceback'
+File ".../pyproject_hooks/_in_process/_in_process.py", line 15, in <module>
+  import json
+ModuleNotFoundError: No module named 'json'
+```
+
+**stdlib 没有坏。** `json` 和 `traceback` 都是标准库，正常解释器不可能缺。
+真实原因是：某个 `.pth` 文件在 site 初始化阶段抛了异常，pip 的构建子进程
+在 import 链还没建立好时就被打断，于是后续任何 import 都报"找不到"。
+报错里点名的那个"缺失模块"，只是级联故障的第一个受害者，不是病因。
+
+先找出元凶——列出 site-packages 里所有带可执行代码的 `.pth`：
+
+```bash
+python3.11 -c "import sysconfig,glob,os
+sp=sysconfig.get_paths()['purelib']
+for f in glob.glob(os.path.join(sp,'*.pth')):
+    if open(f,errors='ignore').read().startswith(('import ','import\t')):
+        print(f)"
+```
+
+删掉报错里点名的那一个（通常是某个包的 editable 残留，它引用的 finder
+模块已经被删了），然后重装：
+
+```bash
+rm -f /usr/local/lib/python3.11/site-packages/__editable__*bosskey*.pth
+rm -f /usr/local/lib/python3.11/site-packages/__editable___bosskey*.py
+python3.11 -m pip install -e .
+```
+
 ### 不安装直接跑
 
-如果 `pip install -e .` 因为环境问题失败（比如解释器自带的 stdlib 缺失），
-可以只装依赖、直接从源码运行：
+彻底绕开 `.pth` 与 editable 钩子的方式——只装依赖，从源码运行：
 
 ```bash
 pip install rich tomlkit requests
 python -m bosskey_gold
 ```
 
-这样一来不产生任何 .pth / editable 钩子，绕开 site-packages 的初始化链路。
-适合装在 pyenv / conda 这类环境里、或者只想临时试一下的场景。
+或者用普通（非 editable）安装，同样不产生 `.pth`：
+
+```bash
+pip install .          # 而不是 pip install -e .
+```
+
+代价是改代码后要重新安装。想边改边跑又要隔离，用 venv：
+
+```bash
+python3.11 -m venv .venv
+.venv/bin/pip install -e .
+.venv/bin/bosskey-gold
+```
 
 ## 使用
 
