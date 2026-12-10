@@ -284,12 +284,13 @@ def _build_premium(quotes, tr, colorize=True):
 # ── 图表 ────────────────────────────────────────────────
 
 
-def _build_chart(bars, period, tr, width=60, max_bars=60, live_price=None):
-    """图表区块：分时价格曲线 + 成交量柱。
+def _build_chart(bars, period, tr, width=60, max_bars=180, live_price=None):
+    """图表区块：分时价格柱 + 成交量柱。
 
     只画最近 max_bars 根：新浪每周期返回 1023 根，画全部会把当前走势压成
-    一条几乎水平的线，丢掉分时形态。休市间隔处断线并标注，避免把
-    隔夜停盘画成"价格横盘"。
+    一条几乎水平的线，丢掉分时形态。但取太少（比如一根一列）时相邻列
+    高度差过大、锯齿明显，取 3 倍列数左右、每列聚合取均值，走势才平滑。
+    休市间隔处留空并标注，避免把隔夜停盘画成"价格横盘"。
 
     新浪只返回**已收盘**的 K 线，正在形成的那根不在其中，曲线末端最多滞后
     一个周期。给出 live_price 时把它作为末根接上，让曲线跟得上行情表。
@@ -544,7 +545,9 @@ def _build_view(
     if chart_on and bars:
         main_quote = quotes.get("nf_AU0") if quotes else None
         live = main_quote.get("price") if main_quote else None
-        parts.append(_build_chart(bars, period, tr, live_price=live))
+        # 图表宽度跟随终端：窄屏时不画到屏幕外，宽屏时铺满
+        chart_width = max(20, min(width or 60, 100))
+        parts.append(_build_chart(bars, period, tr, width=chart_width, live_price=live))
     parts.append(
         _build_status(
             quotes,

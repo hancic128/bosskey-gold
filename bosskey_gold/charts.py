@@ -1,30 +1,33 @@
-"""终端内嵌图表：box-drawing 折线 + 实心方块成交量柱。
+"""终端内嵌图表：8 级分档的方块柱趋势 + 成交量柱。
 
 不依赖 rich 的 sparkline（部分 rich 版本不自带），全部自绘。
 
-价格曲线用 box-drawing 字符（`─│╭╮╰╯`）连接，和 `asciichartpy` 等成熟
-终端图表库同一套画法。三种方案都试过：
+价格用**柱体**而不是折线：终端一列就是一个字符，折线可用的纵向位置只有
+行数那么多（6 行 = 6 档），而方块字符 `▁▂▃▄▅▆▇█` 在每格内还有 8 级细分，
+同样的行数下纵向分辨率高 8 倍——这是柱体看起来平滑的根本原因。
 
-- 方块填充（U+2580 区）：每列涂实，整条线像粗带子，形态被糊掉。
-- 单点 `·`：每列一个点，水平段是 `······` 虚线，根本连不成线。
-- box-drawing：水平段连续实线，升降段用四角转折，是终端里唯一能画出
-  "连续细线"的字符集。
+平滑还靠**降低采样粒度**：每列聚合多根 K 线取均值，而不是一根一格。
+一根一格时相邻列必然在 1~2 档之间反复跳，锯齿感极强；多根压一列后
+走势自然连贯。
 
 视觉语言靠**形状**区分，不靠颜色：
-- 价格：`─│╭╮╰╯` 折线
-- 成交量：方块柱（与价格曲线之间留出空行分隔）
-- 休市：曲线断开，底部用竖虚线标出缺口位置
+- 价格：多行方块柱，底部连成面积，顶部是细分的走势轮廓
+- 成交量：同样是方块柱，但行数更少、单独成块
+- 休市：整列留空，底部用竖虚线标出缺口位置
 """
 
 from rich.text import Text
 
-# 纵向八分之一格填充，自下而上：▁▂▃▄▅▆▇█（仅成交量柱使用）
+# 纵向八分之一格填充，自下而上：▁▂▃▄▅▆▇█
 _BLOCKS = "▁▂▃▄▅▆▇█"
 
-# 折线字符：与 asciichartpy 同一套（终端里画折线的成熟解法）
-_LINE_H, _LINE_V = "─", "│"
-_CORNER_TOP_LEFT, _CORNER_TOP_RIGHT = "╭", "╮"
-_CORNER_BOT_LEFT, _CORNER_BOT_RIGHT = "╰", "╯"
+# 成交量柱用半透明纹理 ▓，与价格的实心 █ 靠形状/密度区分
+_VOL_BLOCKS = "░░▒▒▓▓▓█"
+
+# 价格柱底部留白：留出数据区间 1.2 倍的空白，柱顶才不会贴顶变成一堵墙。
+# 留白越大，顶部轮廓起伏越明显——价格波动本身只有区间大小的量级，
+# 不放大就全挤在最上一行。
+_PRICE_PAD = 1.2
 
 # 休市断点标记：竖虚线，与实心方块区分得开
 GAP_MARK = "┆"
@@ -41,11 +44,12 @@ def _normalize(values):
     return [(v - lo) / span for v in values], lo, hi
 
 
-def _columns(values, width):
-    """把数值序列压成 width 列，每列取该段的中位值。
+def _columns(values, width, agg="median"):
+    """把数值序列压成 width 列。
 
-    取中位而非最大值：价格曲线反映的是"这一段的水平"，最大值会被单根
-    尖刺带偏，看起来像突然拉高。成交量那边反过来取峰值——尖峰不该被抹平。
+    agg="mean" 用于价格：均值让走势平滑，柱体才不会一列一跳。
+    agg="max" 用于成交量（尖峰不该被抹平）。
+    agg="median" 保留给需要抗离群点的场景。
     """
     n = len(values)
     if n == 0:
@@ -57,8 +61,13 @@ def _columns(values, width):
         start = round(i * n / width)
         end = round((i + 1) * n / width)
         seg = values[start:end] if end > start else [values[start]]
-        s = sorted(seg)
-        out.append(s[len(s) // 2])
+        if agg == "mean":
+            out.append(sum(seg) / len(seg))
+        elif agg == "max":
+            out.append(max(seg))
+        else:
+            s = sorted(seg)
+            out.append(s[len(s) // 2])
     return out
 
 
@@ -76,64 +85,53 @@ def _break_columns(nbars, width, breaks):
     return cols
 
 
-def _denoise(values):
-    """3 点中值滤波，抹掉单列毛刺。
+def render_price_curve(values, width=48, height=4, style="cyan", breaks=None):
+    """价格柱体趋势图，返回 rich Text。
 
-    不这样做的话，密集的 1 行来回跳动会让折线退化成 `╰╯╰╯` 的碎片，
-    拐角接不上，看上去仍然是断的。中值只影响孤立尖刺，不改变趋势。
-    """
-    n = len(values)
-    if n < 3:
-        return list(values)
-    out = [values[0]]
-    for i in range(1, n - 1):
-        out.append(sorted(values[i - 1 : i + 2])[1])
-    out.append(values[-1])
-    return out
+    每列从底部堆到该列价格所在高度，用 `▁▂▃▄▅▆▇█` 做 8 级细分——所以
+    4 行实际有 32 档纵向精度，柱顶能贴住价格变化，不会一列一跳。
 
+    聚合取**均值**：values 通常远多于 width（180 根压 60 列），求均值后
+    相邻列差异缩小，柱顶连成平滑轮廓。
 
-def render_price_curve(values, width=48, height=6, style="cyan", breaks=None):
-    """细折线价格曲线（box-drawing），返回 rich Text。
-
-    用 `─│╭╮╰╯` 把相邻列真正连起来：水平段是连续实线，升降段用四角转折、
-    中间补竖线。这不是自创画法，`asciichartpy` 等成熟终端图表库都是这个
-    思路——单点（`·`）在终端里永远连不成线，看上去就是一串散点。
-
-    纵坐标按被画区间的 min/max 归一化到 height 行。
+    底部留白（_PRICE_PAD）：柱体若从数据最小值起算，整段会被压到底边，
+    变成一堵墙；留出 1.2 倍区间高度后柱顶浮起来，起伏才看得出来。
 
     breaks 为断点 bar 索引集合：对应列整列留空，表示该段休市——
     把停盘连成平线会被误读成"价格横盘"。
     """
     if not values:
         return Text("")
-    cols = _denoise(_columns(values, width))
-    norm, _, _ = _normalize(cols)
-    n = len(cols)
-    lv = [round(v * (height - 1)) for v in norm]
-    # 断点索引属于原始 bar 序列，比例必须按 len(values) 算而非压缩后的 n
+    cols = _columns(values, width, agg="mean")
+    if not cols:
+        return Text("")
+    lo, hi = min(cols), max(cols)
+    span = hi - lo
+    flat = span <= 0
+    if flat:
+        # 无波动：每列高度固定为最底一格，不归一化（否则会被拉满整块）
+        base = full = None
+    else:
+        base = lo - span * _PRICE_PAD
+        full = hi - base
+    # 断点索引属于原始 bar 序列，比例必须按 len(values) 算而非压缩后的列数
     break_cols = _break_columns(len(values), width, breaks)
 
+    levels = 8 * height
     grid = [[" "] * width for _ in range(height)]
-    for c in range(min(n, width)):
+    for c in range(min(len(cols), width)):
         if c in break_cols:
             continue
-        y = lv[c]
-        if c == 0 or (c - 1) in break_cols:
-            grid[height - 1 - y][c] = _LINE_H
-            continue
-        y0, y1 = lv[c - 1], y
-        if y0 == y1:
-            grid[height - 1 - y][c] = _LINE_H
-            continue
-        # y 轴向上为增，rows 向下为增，两者相反
-        if y0 < y1:  # 上升
-            grid[height - 1 - y1][c] = _CORNER_BOT_LEFT
-            grid[height - 1 - y0][c] = _CORNER_TOP_RIGHT
-        else:  # 下降
-            grid[height - 1 - y1][c] = _CORNER_TOP_LEFT
-            grid[height - 1 - y0][c] = _CORNER_BOT_RIGHT
-        for yy in range(min(y0, y1) + 1, max(y0, y1)):
-            grid[height - 1 - yy][c] = _LINE_V
+        if flat:
+            total = 4  # 半格高，看得出有数据但不高
+        else:
+            frac = min(1.0, max(0.0, (cols[c] - base) / full))
+            total = max(1, int(round(frac * (levels - 1))))
+        rows, rem = divmod(total, 8)
+        for r in range(min(rows, height)):
+            grid[height - 1 - r][c] = _BLOCKS[-1]
+        if rem and rows < height:
+            grid[height - 1 - rows][c] = _BLOCKS[rem - 1]
 
     text = Text()
     for row in grid:
@@ -167,7 +165,7 @@ def render_volume_bars(values, width=48, height=3, style="bright_black"):
             if b >= threshold:
                 frac = min(1.0, max(0.0, (b - (height - row - 1) / height) * height))
                 idx = min(len(_BLOCKS) - 1, max(0, round(frac * (len(_BLOCKS) - 1))))
-                line.append(_BLOCKS[idx], style=style)
+                line.append(_VOL_BLOCKS[idx], style=style)
             else:
                 line.append(" ")
         text.append(line)
@@ -178,7 +176,7 @@ def render_volume_bars(values, width=48, height=3, style="bright_black"):
 def render_chart(
     bars,
     width=48,
-    price_height=6,
+    price_height=4,
     volume_height=3,
     price_style="cyan",
     volume_style="bright_black",

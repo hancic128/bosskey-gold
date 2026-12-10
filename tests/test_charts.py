@@ -1,4 +1,4 @@
-"""Tests for charts — box-drawing 折线与方块成交量柱的渲染。"""
+"""Tests for charts — 8 级分档的价格柱体与方块成交量柱。"""
 
 from bosskey_gold import charts
 
@@ -20,80 +20,69 @@ def test_price_curve_single_point():
     assert any(ch.strip() for ch in out)
 
 
-def test_price_curve_flat_series_is_continuous_line():
-    """全等值序列应画成一整条连续横线。"""
-    out = charts.render_price_curve([7.0] * 5, width=5, height=3).plain
-    lines = [ln for ln in out.split("\n") if ln.strip()]
-    assert len(lines) == 1, "水平线应只占一行"
-    assert lines[0] == charts._LINE_H * 5
+def test_price_curve_flat_series_is_low_bar():
+    """全等值（无波动）时只画一条矮柱，不能把整块高度填满。"""
+    out = charts.render_price_curve([7.0] * 6, width=6, height=4).plain
+    lines = [ln for ln in out.split("\n")]
+    filled = [ln for ln in lines if ln.strip()]
+    assert len(filled) == 1, f"无波动时不该填满多行，实际 {len(filled)} 行"
+    assert filled[0].strip()
 
 
-def test_price_curve_uses_no_block_glyphs():
-    """价格线必须是折线字符，不能出现方块/柱体。"""
+def test_price_curve_uses_blocks_not_braille():
+    """柱体必须用方块字符，且不回到盲文点阵。"""
     out = charts.render_price_curve(list(range(30)), width=30, height=8).plain
     blocks = [c for c in out if 0x2580 <= ord(c) <= 0x259F]
-    assert not blocks, f"不应有方块字符，实际出现 {set(blocks)}"
-    # 盲文也不该回来
+    assert blocks, "应使用方块字符绘制柱体"
     braille = [c for c in out if 0x2800 <= ord(c) <= 0x28FF]
     assert not braille, "不应使用盲文点阵"
 
 
-def test_price_curve_is_sparse_not_filled():
-    """细线的关键：绝大多数格子是空白，而不是被涂满。
-
-    用平滑序列而非锯齿波：锯齿波每列都跨满高度，本来就该补点，
-    拿来测"稀疏"没有意义。
-    """
-    values = [100 + 0.3 * i + (0.4 if i % 3 == 0 else 0.0) for i in range(60)]
-    out = charts.render_price_curve(values, width=60, height=8).plain
-    cells = [c for c in out if c != "\n"]
-    ink = sum(1 for c in cells if c.strip())
-    assert ink / len(cells) < 0.25, f"墨迹占比过高({ink / len(cells):.1%})，看起来会像实心块"
-
-
-def test_price_curve_horizontal_is_continuous():
-    """水平段必须是连续实线，不能是散点——这正是折线要解决的问题。"""
-    out = charts.render_price_curve([5.0] * 12, width=12, height=4).plain
-    row = [ln for ln in out.split("\n") if ln.strip()][0]
-    assert "·" not in row, "不应再出现点字符"
-    assert row == charts._LINE_H * 12, f"应为连续横线，实际 {row!r}"
-
-
-def test_price_curve_rise_uses_corners_and_vertical():
-    """上升段：底部接 `╮`、顶部接 `╰`，中间补 `│`，拼成可读折线。"""
-    out = charts.render_price_curve([0.0, 10.0], width=2, height=6).plain
-    body = "".join(ln for ln in out.split("\n") if ln.strip())
-    for ch in (charts._CORNER_TOP_RIGHT, charts._CORNER_BOT_LEFT, charts._LINE_V):
-        assert ch in body, f"缺少折线字符 {ch}（实际 {body!r}）"
-    assert "·" not in body
+def test_price_curve_has_sub_cell_resolution():
+    """8 级分档：相邻列的小幅差异应体现在不同档位字符上，而不是整行跳变。"""
+    values = [100 + i * 0.5 for i in range(12)]
+    out = charts.render_price_curve(values, width=12, height=6).plain
+    top = [ln for ln in out.split("\n") if ln.strip()][0]
+    partial = [c for c in top if c in charts._BLOCKS[:-1]]
+    assert partial, f"顶行应出现部分填充字符（▁▂▃▄▅▆▇），实际 {top!r}"
 
 
 def test_price_curve_uptrend_rises():
-    """上升序列：右侧应更高，即右端的填充起始行更靠上。"""
+    """上升序列：右端柱子应更高。"""
     values = list(range(1, 21))
     out = charts.render_price_curve(values, width=20, height=5).plain
-    lines = out.split("\n")
-    # 左端（低价）在底部行有内容，右端（高价）在顶部行有内容
-    left_col = [ln[0] for ln in lines if ln]
-    right_col = [ln[-1] for ln in lines if ln]
-    assert any(c.strip() for c in left_col)
-    assert any(c.strip() for c in right_col)
-    # 顶部行右端有内容、左端没有 —— 说明右端更高
+    lines = [ln for ln in out.split("\n") if ln]
     top = lines[0]
-    if len(top) >= 20:
-        assert top[-1].strip(), "高价应在顶部行右侧出现"
-        assert not top[0].strip(), "低价不该出现在顶部行"
+    assert top[-1].strip(), "高价应在顶部行右侧出现"
+    assert not top[0].strip(), "低价不该出现在顶部行"
 
 
 def test_price_curve_downtrend_falls():
-    """下降序列：右侧应更低，即顶部行右端为空。"""
+    """下降序列：顶部行右端应为空。"""
     values = list(range(20, 0, -1))
     out = charts.render_price_curve(values, width=20, height=5).plain
     lines = [ln for ln in out.split("\n") if ln]
     top = lines[0]
-    if len(top) >= 20:
-        assert top[0].strip(), "高价应在顶部行左侧出现"
-        assert not top[-1].strip(), "低价不该出现在顶部行"
+    assert top[0].strip(), "高价应在顶部行左侧出现"
+    assert not top[-1].strip(), "低价不该出现在顶部行"
+
+
+def test_price_curve_break_column_is_blank():
+    """休市断点整列留空——不能把停盘画成价格横盘。"""
+    values = list(range(20))
+    out = charts.render_price_curve(values, width=20, height=4, breaks={10}).plain
+    lines = [ln for ln in out.split("\n") if ln]
+    assert all(ln[10] == " " for ln in lines), "断点列应完全空白"
+
+
+def test_price_curve_aggregates_many_bars_smoothly():
+    """多根压一列取均值：相邻列高度差应明显小于原始锯齿。"""
+    # 一根一格会剧烈锯齿；压成 8 列后应平滑
+    values = [100 + (3 if i % 2 else -3) for i in range(80)]
+    out = charts.render_price_curve(values, width=8, height=4).plain
+    top = [ln for ln in out.split("\n") if ln.strip()][0]
+    # 均值聚合后各列差异被抹平，顶行理应基本齐平
+    assert top.count(" ") <= 2, f"聚合后应接近齐平，实际 {top!r}"
 
 
 def test_volume_bars_empty():
